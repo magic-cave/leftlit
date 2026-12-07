@@ -1,4 +1,4 @@
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -22,7 +22,7 @@ pub fn run(socket: &Path) -> Result<(), BridgeError> {
     })?;
     let mut upstream = stream.try_clone()?;
     thread::spawn(move || {
-        if let Err(error) = io::copy(&mut io::stdin().lock(), &mut upstream) {
+        if let Err(error) = pump(&mut io::stdin().lock(), &mut upstream) {
             eprintln!("leftlit-agent bridge: stdin to socket failed: {error}");
         }
         if let Err(error) = upstream.shutdown(Shutdown::Write) {
@@ -31,8 +31,25 @@ pub fn run(socket: &Path) -> Result<(), BridgeError> {
     });
 
     let mut downstream = stream;
-    let mut stdout = io::stdout().lock();
-    io::copy(&mut downstream, &mut stdout)?;
-    stdout.flush()?;
+    pump(&mut downstream, &mut io::stdout().lock())?;
     Ok(())
+}
+
+const PUMP_BUFFER_BYTES: usize = 8 * 1024;
+
+/// Passes on whatever has arrived at once, until the reader closes.
+// Intentionally not io::copy: on Linux it splices between the socket and the pipe in the kernel,
+// which holds replies back until stdin closes — and the app keeps stdin open for the session.
+fn pump(reader: &mut impl Read, writer: &mut impl Write) -> io::Result<()> {
+    let mut buffer = [0; PUMP_BUFFER_BYTES];
+    loop {
+        let read = match reader.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        writer.write_all(&buffer[..read])?;
+        writer.flush()?;
+    }
 }

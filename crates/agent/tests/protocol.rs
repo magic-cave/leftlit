@@ -264,6 +264,43 @@ mod bridge {
         );
     }
 
+    /// The app keeps the bridge's stdin open for the whole session, so every reply has to come
+    /// out before stdin closes.
+    #[test]
+    fn answers_each_request_while_stdin_stays_open() {
+        let agent = RunningAgent::start();
+        let mut bridge = Command::new(AGENT)
+            .arg("bridge")
+            .arg("--state-dir")
+            .arg(agent.dirs.state.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = bridge.stdin.take().unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut replies = BufReader::new(bridge.stdout.take().unwrap()).lines();
+        thread::spawn(move || {
+            while let Some(Ok(line)) = replies.next() {
+                if sender.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+
+        for id in [4, 5] {
+            stdin.write_all(hello_line(id).as_bytes()).unwrap();
+            let line = receiver
+                .recv_timeout(STARTUP_TIMEOUT)
+                .expect("a reply while stdin is still open");
+            let reply: AgentMessage = decode_line(&line).unwrap();
+            assert_eq!(reply.id, id);
+        }
+
+        drop(stdin);
+        assert!(bridge.wait().unwrap().success());
+    }
+
     #[test]
     fn fails_when_no_agent_is_running() {
         let state_dir = tempfile::tempdir().unwrap();
