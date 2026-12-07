@@ -1,0 +1,30 @@
+{
+  "name": "leftlit-app",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.28.2",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "stage-agent": "bash ../scripts/stage-agent.sh",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "0.7.19",
+    "@astryxdesign/theme-neutral": "0.7.19",
+    "@stylexjs/stylex": "0.19.2",
+    "@tauri-apps/api": "2.13.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@astryxdesign/cli": "0.7.19",
+    "@tauri-apps/cli": "2.13.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.1"
+  }
+}

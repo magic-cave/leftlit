@@ -1,0 +1,21 @@
+[package]
+name = "leftlit-agent"
+description = "Leftlit Agent: runs on each Host, watches Listeners and owns Preset processes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+clap.workspace = true
+leftlit-core.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
