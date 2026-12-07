@@ -9,14 +9,15 @@ use std::time::Duration;
 use leftlit_core::classify::build_snapshot;
 use leftlit_core::observation::HostSample;
 use leftlit_core::protocol::{
-    AgentHello, AgentMessage, ClientMessage, PROTOCOL_VERSION, ProtocolError, ProtocolErrorCode,
-    Reply, Request, Snapshot, decode_line, encode_line,
+    AgentHello, AgentMessage, ClientMessage, PROTOCOL_VERSION, PresetName, ProtocolError,
+    ProtocolErrorCode, Reply, Request, Snapshot, decode_line, encode_line,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{oneshot, watch};
 
 use crate::observe::{Sampler, listeners_for_this_host};
+use crate::presets::PresetSupervisor;
 use crate::stop;
 
 const STATE_DIR_MODE: u32 = 0o700;
@@ -26,6 +27,13 @@ const MAX_LINE_BYTES: u64 = 64 * 1024;
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
 // Goal: one sample takes well under a second; this only stops a stuck sampler from holding a reply.
 const RESAMPLE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// What every connection works with.
+#[derive(Clone)]
+struct Services {
+    sampling: Sampling,
+    presets: Arc<PresetSupervisor>,
+}
 
 /// The latest sample, and a way to ask for a fresh one.
 #[derive(Clone)]
@@ -66,25 +74,34 @@ pub enum ServeError {
     Runtime(io::Error),
 }
 
-pub fn run(state_dir: &Path, socket: &Path, home: String) -> Result<(), ServeError> {
+pub fn run(
+    state_dir: &Path,
+    config_dir: &Path,
+    socket: &Path,
+    home: String,
+) -> Result<(), ServeError> {
     prepare_state_dir(state_dir)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(ServeError::Runtime)?;
     // The first sample comes before the socket opens, so no client waits on a silent Agent.
-    let sampling = start_sampling(home);
+    let presets = Arc::new(PresetSupervisor::new(config_dir, state_dir, home.clone()));
+    let services = Services {
+        sampling: start_sampling(home, Arc::clone(&presets)),
+        presets,
+    };
     runtime.block_on(async {
         let listener = bind_socket(socket).await?;
-        serve(listener, sampling).await
+        serve(listener, services).await
     })
 }
 
 /// Samples once before answering, then every [`SAMPLE_INTERVAL`] on its own thread; `snapshot`
 /// returns the latest sample. A failed attempt keeps the last good data and says why.
-fn start_sampling(home: String) -> Sampling {
+fn start_sampling(home: String, presets: Arc<PresetSupervisor>) -> Sampling {
     let (resample, resample_requests) = mpsc::channel::<oneshot::Sender<()>>();
-    let mut sampler = match Sampler::new(listeners_for_this_host(), home.clone()) {
+    let mut sampler = match Sampler::new(listeners_for_this_host(), presets, home.clone()) {
         Ok(sampler) => sampler,
         Err(error) => {
             eprintln!("leftlit-agent: sampling is unavailable: {error}");
@@ -143,6 +160,8 @@ fn empty_snapshot(home: String) -> Snapshot {
         agent_lineage: Vec::new(),
         sockets: Vec::new(),
         processes: Vec::new(),
+        presets: Vec::new(),
+        preset_config_error: None,
     })
 }
 
@@ -159,13 +178,13 @@ fn prepare_state_dir(state_dir: &Path) -> Result<(), ServeError> {
     fs::set_permissions(state_dir, Permissions::from_mode(STATE_DIR_MODE)).map_err(to_error)
 }
 
-async fn serve(listener: UnixListener, sampling: Sampling) -> Result<(), ServeError> {
+async fn serve(listener: UnixListener, services: Services) -> Result<(), ServeError> {
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
-                let sampling = sampling.clone();
+                let services = services.clone();
                 tokio::spawn(async move {
-                    if let Err(error) = answer_connection(stream, sampling).await {
+                    if let Err(error) = answer_connection(stream, services).await {
                         eprintln!("leftlit-agent: connection ended with an error: {error}");
                     }
                 });
@@ -195,7 +214,7 @@ async fn bind_socket(socket: &Path) -> Result<UnixListener, ServeError> {
     Ok(listener)
 }
 
-async fn answer_connection(stream: UnixStream, sampling: Sampling) -> io::Result<()> {
+async fn answer_connection(stream: UnixStream, services: Services) -> io::Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
@@ -212,7 +231,7 @@ async fn answer_connection(stream: UnixStream, sampling: Sampling) -> io::Result
         let reply = if is_oversized {
             invalid_message(format!("a line is longer than {MAX_LINE_BYTES} bytes"))
         } else {
-            answer_line(&line, &sampling).await
+            answer_line(&line, &services).await
         };
         let encoded = encode_line(&reply).map_err(io::Error::other)?;
         writer.write_all(encoded.as_bytes()).await?;
@@ -238,7 +257,7 @@ async fn skip_rest_of_line<R: AsyncBufReadExt + Unpin>(reader: &mut R) -> io::Re
     }
 }
 
-async fn answer_line(line: &[u8], sampling: &Sampling) -> AgentMessage {
+async fn answer_line(line: &[u8], services: &Services) -> AgentMessage {
     let text = match std::str::from_utf8(line) {
         Ok(text) => text,
         Err(error) => return invalid_message(format!("a line is not UTF-8: {error}")),
@@ -246,7 +265,7 @@ async fn answer_line(line: &[u8], sampling: &Sampling) -> AgentMessage {
     match decode_line::<ClientMessage>(text) {
         Ok(message) => AgentMessage {
             id: message.id,
-            reply: answer_request(message.request, sampling).await,
+            reply: answer_request(message.request, services).await,
         },
         Err(error) => invalid_message(error.to_string()),
     }
@@ -262,23 +281,29 @@ fn invalid_message(message: String) -> AgentMessage {
     }
 }
 
-async fn answer_request(request: Request, sampling: &Sampling) -> Reply {
+async fn answer_request(request: Request, services: &Services) -> Reply {
+    let presets = Arc::clone(&services.presets);
     match request {
-        Request::Snapshot => Reply::Snapshot(Snapshot::clone(&sampling.latest.borrow())),
-        Request::Stop(stop) => {
-            let latest = Arc::clone(&sampling.latest.borrow());
-            match tokio::task::spawn_blocking(move || stop::stop_leftover(&stop, &latest)).await {
-                Ok(Ok(stopped)) => {
-                    sampling.resample_now().await;
-                    Reply::Stopped(stopped)
-                }
-                Ok(Err(error)) => Reply::Error(error),
-                Err(error) => Reply::Error(ProtocolError {
-                    code: ProtocolErrorCode::SignalFailed,
-                    message: format!("the stop task failed: {error}"),
-                }),
-            }
-        }
+        Request::Snapshot => Reply::Snapshot(Snapshot::clone(&services.sampling.latest.borrow())),
+        Request::Stop(request) => to_reply(
+            change_host(services, move |latest| {
+                stop::stop_leftover(&request, latest)
+            })
+            .await,
+            Reply::Stopped,
+        ),
+        Request::PresetStart(request) => to_reply(
+            change_host(services, move |latest| presets.start(&request, latest)).await,
+            Reply::PresetStarted,
+        ),
+        Request::PresetStop(PresetName { name }) => to_reply(
+            change_host(services, move |_| presets.stop(&name)).await,
+            Reply::PresetStopped,
+        ),
+        Request::PresetRestart(request) => to_reply(
+            change_host(services, move |latest| presets.restart(&request, latest)).await,
+            Reply::PresetStarted,
+        ),
         Request::Hello(_) => Reply::Hello(AgentHello {
             agent_version: env!("CARGO_PKG_VERSION").to_string(),
             protocol_version: PROTOCOL_VERSION,
@@ -286,4 +311,29 @@ async fn answer_request(request: Request, sampling: &Sampling) -> Reply {
             arch: std::env::consts::ARCH.to_string(),
         }),
     }
+}
+
+/// Runs a blocking change off the async workers with the latest sample, then waits for a fresh
+/// sample so the next `snapshot` already shows its effect.
+async fn change_host<T: Send + 'static>(
+    services: &Services,
+    change: impl FnOnce(&Snapshot) -> Result<T, ProtocolError> + Send + 'static,
+) -> Result<T, ProtocolError> {
+    let latest = Arc::clone(&services.sampling.latest.borrow());
+    let result = tokio::task::spawn_blocking(move || change(&latest))
+        .await
+        .unwrap_or_else(|error| {
+            Err(ProtocolError {
+                code: ProtocolErrorCode::AgentFailure,
+                message: format!("the request task failed: {error}"),
+            })
+        });
+    if result.is_ok() {
+        services.sampling.resample_now().await;
+    }
+    result
+}
+
+fn to_reply<T>(result: Result<T, ProtocolError>, wrap: fn(T) -> Reply) -> Reply {
+    result.map_or_else(Reply::Error, wrap)
 }

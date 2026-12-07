@@ -15,6 +15,10 @@ memory_bytes: number, cpu_percent: number,
  */
 started_at: number, cwd: string | null, command_line: string, name: string, role: ServerRole, 
 /**
- * False for another user's process and for the Agent and its ancestors; `stop` refuses them.
+ * The Preset that started it, when `role` is `preset`.
+ */
+preset: string | null, 
+/**
+ * True only for a Leftover that `stop` accepts: not another user's, nor the Agent or its ancestors.
  */
 is_stoppable: boolean, };

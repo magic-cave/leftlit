@@ -2,24 +2,54 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::observation::{HostSample, ProcessSample};
-use crate::protocol::{DuplicateGroup, MemorySummary, Server, ServerRole, Snapshot};
+use crate::observation::{HostSample, PresetRun, PresetSample, ProcessSample};
+use crate::protocol::{
+    DuplicateGroup, MemorySummary, PresetState, PresetView, Server, ServerRole, Snapshot,
+};
 
 /// macOS apps and system services run with `/` as their working folder; dev servers do not.
 const SYSTEM_CWD: &str = "/";
 
 pub fn build_snapshot(sample: &HostSample) -> Snapshot {
     let tree = ProcessTree::new(&sample.processes);
-    let servers = collect_servers(sample, &tree);
+    let live_leaders = live_preset_leaders(&sample.presets, &tree);
+    let servers = collect_servers(sample, &tree, &live_leaders);
+    let presets = describe_presets(&sample.presets, &tree, &servers);
     let duplicate_groups = find_duplicate_groups(&servers);
-    let summary = summarize(&servers, &duplicate_groups);
+    let summary = summarize(&servers, &presets, &duplicate_groups);
     Snapshot {
         sampled_at_ms: sample.sampled_at_ms,
         home: sample.home.clone(),
         sampling_error: None,
         servers,
+        presets,
+        preset_config_error: sample.preset_config_error.clone(),
         duplicate_groups,
         summary,
+    }
+}
+
+/// Group ID (the leader's PID) → Preset name, for runs that still have processes.
+fn live_preset_leaders<'a>(
+    presets: &'a [PresetSample],
+    tree: &ProcessTree,
+) -> HashMap<u32, &'a str> {
+    presets
+        .iter()
+        .filter_map(|preset| {
+            let run = preset.run.as_ref()?;
+            is_run_live(run, tree).then_some((run.leader_pid, preset.definition.name.as_str()))
+        })
+        .collect()
+}
+
+/// A run lives while its leader does, or after the leader's shell exited while other members
+/// of its process group remain. A group ID cannot be reused while the group has members, but a
+/// leader PID now held by a process with another start time means the group is long gone.
+fn is_run_live(run: &PresetRun, tree: &ProcessTree) -> bool {
+    match tree.by_pid.get(&run.leader_pid) {
+        Some(leader) => leader.started_at == run.started_at,
+        None => run.is_group_alive,
     }
 }
 
@@ -99,6 +129,27 @@ impl<'a> ProcessTree<'a> {
         root
     }
 
+    /// The Preset whose live process group holds this process, or whose leader is this process
+    /// or one of its ancestors.
+    fn owning_preset<'b>(&self, pid: u32, live_leaders: &HashMap<u32, &'b str>) -> Option<&'b str> {
+        let group = self
+            .by_pid
+            .get(&pid)
+            .and_then(|process| process.process_group);
+        if let Some(name) = group.and_then(|group| live_leaders.get(&group)) {
+            return Some(name);
+        }
+        let mut current = Some(pid);
+        let mut visited = HashSet::new();
+        while let Some(pid) = current.filter(|pid| visited.insert(*pid)) {
+            if let Some(name) = live_leaders.get(&pid) {
+                return Some(name);
+            }
+            current = self.by_pid.get(&pid).and_then(|process| process.parent_pid);
+        }
+        None
+    }
+
     /// Memory of the process and its descendants, stopping at descendants that are servers of
     /// their own so no memory is counted twice.
     fn subtree_memory(&self, root: u32, other_servers: &BTreeSet<u32>) -> u64 {
@@ -120,7 +171,11 @@ impl<'a> ProcessTree<'a> {
     }
 }
 
-fn collect_servers(sample: &HostSample, tree: &ProcessTree) -> Vec<Server> {
+fn collect_servers(
+    sample: &HostSample,
+    tree: &ProcessTree,
+    live_leaders: &HashMap<u32, &str>,
+) -> Vec<Server> {
     let listening: BTreeSet<u32> = sample
         .sockets
         .iter()
@@ -141,6 +196,14 @@ fn collect_servers(sample: &HostSample, tree: &ProcessTree) -> Vec<Server> {
         .into_iter()
         .filter_map(|(pid, ports)| {
             let process = tree.by_pid.get(&pid)?;
+            let preset = tree.owning_preset(pid, live_leaders);
+            let role = if preset.is_some() {
+                ServerRole::Preset
+            } else if is_in_default_view(process, sample.current_uid) {
+                ServerRole::Leftover
+            } else {
+                ServerRole::Hidden
+            };
             Some(Server {
                 pid,
                 ports: ports.into_iter().collect(),
@@ -150,19 +213,63 @@ fn collect_servers(sample: &HostSample, tree: &ProcessTree) -> Vec<Server> {
                 cwd: process.cwd.clone(),
                 command_line: process.command_line.clone(),
                 name: process.name.clone(),
-                role: if is_in_default_view(process, sample.current_uid) {
-                    ServerRole::Leftover
-                } else {
-                    ServerRole::Hidden
-                },
-                is_stoppable: stop_refusal(
-                    pid,
-                    process.uid,
-                    sample.current_uid,
-                    &sample.agent_lineage,
-                )
-                .is_none(),
+                role,
+                preset: preset.map(str::to_string),
+                is_stoppable: role == ServerRole::Leftover
+                    && stop_refusal(pid, process.uid, sample.current_uid, &sample.agent_lineage)
+                        .is_none(),
             })
+        })
+        .collect()
+}
+
+fn describe_presets(
+    presets: &[PresetSample],
+    tree: &ProcessTree,
+    servers: &[Server],
+) -> Vec<PresetView> {
+    presets
+        .iter()
+        .map(|preset| {
+            let definition = &preset.definition;
+            let owned_servers = servers
+                .iter()
+                .filter(|server| server.preset.as_deref() == Some(definition.name.as_str()));
+            let ports: BTreeSet<u16> = owned_servers
+                .clone()
+                .flat_map(|server| server.ports.iter().copied())
+                .collect();
+            let live_leader = preset.run.as_ref().filter(|run| is_run_live(run, tree));
+            let state = match (&preset.run, live_leader) {
+                (None, _) => PresetState::Stopped,
+                (Some(_), Some(_)) if definition.ports.iter().all(|port| ports.contains(port)) => {
+                    PresetState::Running
+                }
+                (Some(_), Some(_)) => PresetState::Starting,
+                (Some(run), None) => PresetState::Exited {
+                    code: run.exit_code,
+                },
+            };
+            let memory_bytes = match live_leader {
+                Some(run) if tree.by_pid.contains_key(&run.leader_pid) => {
+                    tree.subtree_memory(run.leader_pid, &BTreeSet::new())
+                }
+                Some(_) => owned_servers
+                    .clone()
+                    .map(|server| server.memory_bytes)
+                    .sum(),
+                None => 0,
+            };
+            PresetView {
+                name: definition.name.clone(),
+                command: definition.command.clone(),
+                cwd: definition.cwd.clone(),
+                expected_ports: definition.ports.clone(),
+                ports: ports.into_iter().collect(),
+                state,
+                pid: live_leader.map(|run| run.leader_pid),
+                memory_bytes,
+            }
         })
         .collect()
 }
@@ -195,7 +302,12 @@ fn find_duplicate_groups(servers: &[Server]) -> Vec<DuplicateGroup> {
         .collect()
 }
 
-fn summarize(servers: &[Server], duplicate_groups: &[DuplicateGroup]) -> MemorySummary {
+fn summarize(
+    servers: &[Server],
+    presets: &[PresetView],
+    duplicate_groups: &[DuplicateGroup],
+) -> MemorySummary {
+    let running_presets = presets.iter().filter(|preset| preset.pid.is_some());
     let leftovers = servers
         .iter()
         .filter(|server| server.role == ServerRole::Leftover);
@@ -205,8 +317,9 @@ fn summarize(servers: &[Server], duplicate_groups: &[DuplicateGroup]) -> MemoryS
         .map(|group| group.redundant_memory_bytes)
         .sum();
     MemorySummary {
-        server_count: u32::try_from(leftovers.count()).unwrap_or(u32::MAX),
-        preset_bytes: 0,
+        server_count: u32::try_from(leftovers.count() + running_presets.clone().count())
+            .unwrap_or(u32::MAX),
+        preset_bytes: running_presets.map(|preset| preset.memory_bytes).sum(),
         leftover_bytes: leftover_total - duplicate_bytes,
         duplicate_bytes,
     }
@@ -234,6 +347,7 @@ mod tests {
             cwd: Some(cwd.to_string()),
             command_line: format!("node vite --pid {pid}"),
             name: "node".to_string(),
+            process_group: None,
         }
     }
 
@@ -249,6 +363,8 @@ mod tests {
             agent_lineage: vec![AGENT, 1],
             sockets,
             processes,
+            presets: Vec::new(),
+            preset_config_error: None,
         }
     }
 
@@ -290,6 +406,138 @@ mod tests {
 
             assert!(!is_in_default_view(&no_cwd, ME));
             assert!(!is_in_default_view(&no_owner, ME));
+        }
+    }
+
+    mod presets {
+        use super::*;
+        use crate::observation::{PresetRun, PresetSample};
+        use crate::preset::PresetDefinition;
+
+        const LEADER: u32 = 50;
+
+        fn preset(run: Option<PresetRun>, ports: Vec<u16>) -> PresetSample {
+            PresetSample {
+                definition: PresetDefinition {
+                    name: "web".into(),
+                    command: "pnpm dev".into(),
+                    cwd: PROJECT.into(),
+                    ports,
+                    env: Default::default(),
+                },
+                run,
+            }
+        }
+
+        fn live_run() -> PresetRun {
+            PresetRun {
+                leader_pid: LEADER,
+                started_at: 1_000 + u64::from(LEADER),
+                exit_code: None,
+                is_group_alive: true,
+            }
+        }
+
+        /// A wrapper shell (the leader), the dev server under it and a listening grandchild.
+        fn preset_host(run: Option<PresetRun>, ports: Vec<u16>) -> HostSample {
+            let mut host = sample(
+                vec![
+                    process(LEADER, 1, PROJECT),
+                    process(51, LEADER, PROJECT),
+                    process(52, 51, PROJECT),
+                    process(10, 1, PROJECT),
+                ],
+                vec![listen(51, 5173), listen(52, 24678), listen(10, 5174)],
+            );
+            host.presets = vec![preset(run, ports)];
+            host
+        }
+
+        #[test]
+        fn marks_listeners_under_a_live_leader_as_the_presets_and_keeps_them_from_leftovers() {
+            let snapshot = build_snapshot(&preset_host(Some(live_run()), vec![5173]));
+
+            let owned = server(&snapshot, 51);
+            assert_eq!(owned.role, ServerRole::Preset);
+            assert_eq!(owned.preset.as_deref(), Some("web"));
+            assert!(!owned.is_stoppable);
+            assert_eq!(server(&snapshot, 10).role, ServerRole::Leftover);
+            assert!(snapshot.duplicate_groups.is_empty());
+        }
+
+        #[test]
+        fn is_running_once_every_expected_port_listens() {
+            let snapshot = build_snapshot(&preset_host(Some(live_run()), vec![5173]));
+
+            let view = &snapshot.presets[0];
+            assert_eq!(view.state, PresetState::Running);
+            assert_eq!(view.ports, vec![5173, 24678]);
+            assert_eq!(view.pid, Some(LEADER));
+            assert_eq!(view.memory_bytes, 300 * MIB);
+            assert_eq!(snapshot.summary.preset_bytes, 300 * MIB);
+            assert_eq!(snapshot.summary.server_count, 2);
+        }
+
+        #[test]
+        fn is_starting_while_an_expected_port_is_closed() {
+            let snapshot = build_snapshot(&preset_host(Some(live_run()), vec![5173, 7004]));
+
+            assert_eq!(snapshot.presets[0].state, PresetState::Starting);
+        }
+
+        #[test]
+        fn has_exited_when_the_leader_is_gone_or_its_pid_was_reused() {
+            let mut reused = live_run();
+            reused.started_at += 1;
+            reused.exit_code = Some(3);
+
+            let snapshot = build_snapshot(&preset_host(Some(reused), vec![5173]));
+
+            assert_eq!(
+                snapshot.presets[0].state,
+                PresetState::Exited { code: Some(3) }
+            );
+            assert_eq!(snapshot.presets[0].pid, None);
+            assert_eq!(server(&snapshot, 51).role, ServerRole::Leftover);
+        }
+
+        #[test]
+        fn keeps_a_server_in_its_group_after_the_leader_exited() {
+            let mut orphan = process(53, 1, PROJECT);
+            orphan.process_group = Some(LEADER);
+            let mut host = sample(vec![orphan], vec![listen(53, 5173)]);
+            host.presets = vec![preset(Some(live_run()), vec![5173])];
+
+            let snapshot = build_snapshot(&host);
+
+            assert_eq!(server(&snapshot, 53).role, ServerRole::Preset);
+            assert_eq!(snapshot.presets[0].state, PresetState::Running);
+            assert_eq!(snapshot.presets[0].memory_bytes, 100 * MIB);
+        }
+
+        #[test]
+        fn has_exited_once_the_leader_and_its_group_are_gone() {
+            let mut run = live_run();
+            run.is_group_alive = false;
+            run.exit_code = Some(0);
+            let mut host = sample(vec![process(10, 1, PROJECT)], vec![listen(10, 5173)]);
+            host.presets = vec![preset(Some(run), vec![5173])];
+
+            let snapshot = build_snapshot(&host);
+
+            assert_eq!(
+                snapshot.presets[0].state,
+                PresetState::Exited { code: Some(0) }
+            );
+            assert_eq!(server(&snapshot, 10).role, ServerRole::Leftover);
+        }
+
+        #[test]
+        fn is_stopped_without_a_recorded_run() {
+            let snapshot = build_snapshot(&preset_host(None, vec![5173]));
+
+            assert_eq!(snapshot.presets[0].state, PresetState::Stopped);
+            assert_eq!(snapshot.summary.preset_bytes, 0);
         }
     }
 

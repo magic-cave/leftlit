@@ -3,6 +3,8 @@
 mod library;
 mod procfs;
 
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use leftlit_core::classify::build_snapshot;
@@ -10,7 +12,11 @@ use leftlit_core::observation::{
     HostSample, ListenerSocket, ListenerSource, ListenerSourceError, ProcessSample,
 };
 use leftlit_core::protocol::Snapshot;
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::{
+    Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind,
+};
+
+use crate::presets::PresetSupervisor;
 
 pub use library::LibraryListeners;
 pub use procfs::ProcListeners;
@@ -45,6 +51,7 @@ impl ListenerSource for FallbackListeners {
 pub struct Sampler {
     system: System,
     listeners: Box<dyn ListenerSource>,
+    presets: Arc<PresetSupervisor>,
     home: String,
     current_uid: u32,
 }
@@ -58,12 +65,17 @@ pub enum SamplerError {
 }
 
 impl Sampler {
-    pub fn new(listeners: Box<dyn ListenerSource>, home: String) -> Result<Self, SamplerError> {
+    pub fn new(
+        listeners: Box<dyn ListenerSource>,
+        presets: Arc<PresetSupervisor>,
+        home: String,
+    ) -> Result<Self, SamplerError> {
         let mut system = new_system()?;
         let current_uid = current_user_id(&mut system)?;
         Ok(Self {
             system,
             listeners,
+            presets,
             home,
             current_uid,
         })
@@ -72,13 +84,17 @@ impl Sampler {
     pub fn sample(&mut self) -> Result<Snapshot, ListenerSourceError> {
         let sockets = self.listeners.list_listeners()?;
         self.refresh_processes(&sockets);
+        self.presets.reload_if_changed();
+        let (presets, preset_config_error) = self.presets.samples();
         Ok(build_snapshot(&HostSample {
             sampled_at_ms: now_ms(),
             home: self.home.clone(),
             current_uid: self.current_uid,
             agent_lineage: agent_lineage(&self.system),
-            processes: self.process_samples(),
+            processes: self.process_samples(&sockets),
             sockets,
+            presets,
+            preset_config_error,
         }))
     }
 
@@ -104,7 +120,8 @@ impl Sampler {
         );
     }
 
-    fn process_samples(&self) -> Vec<ProcessSample> {
+    fn process_samples(&self, sockets: &[ListenerSocket]) -> Vec<ProcessSample> {
+        let listener_pids: HashSet<u32> = sockets.iter().map(|socket| socket.pid).collect();
         self.system
             .processes()
             .values()
@@ -118,6 +135,10 @@ impl Sampler {
                 cwd: process.cwd().map(|cwd| cwd.to_string_lossy().into_owned()),
                 command_line: join_command(process.cmd()),
                 name: process.name().to_string_lossy().into_owned(),
+                process_group: listener_pids
+                    .contains(&process.pid().as_u32())
+                    .then(|| process_group_of(process.pid().as_u32()))
+                    .flatten(),
             })
             .collect()
     }
@@ -140,6 +161,34 @@ pub fn current_user_id(system: &mut System) -> Result<u32, SamplerError> {
         .and_then(|process| process.user_id())
         .map(|uid| **uid)
         .ok_or(SamplerError::UnknownUser)
+}
+
+/// `None` once the process has exited.
+fn process_group_of(pid: u32) -> Option<u32> {
+    let pid = rustix::process::Pid::from_raw(i32::try_from(pid).ok()?)?;
+    let group = rustix::process::getpgid(Some(pid)).ok()?;
+    u32::try_from(group.as_raw_nonzero().get()).ok()
+}
+
+/// The start time of a live, non-zombie process, read fresh; `None` when there is none.
+pub fn live_start_time(pid: u32) -> Option<u64> {
+    let mut system = match new_system() {
+        Ok(system) => system,
+        Err(error) => {
+            eprintln!("leftlit-agent: cannot check whether PID {pid} lives: {error}");
+            return None;
+        }
+    };
+    let pid = Pid::from_u32(pid);
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    system
+        .process(pid)
+        .filter(|process| process.status() != ProcessStatus::Zombie)
+        .map(Process::start_time)
 }
 
 /// The Agent's PID and its ancestors', read from a process table refreshed for every process.

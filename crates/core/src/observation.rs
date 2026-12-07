@@ -3,6 +3,8 @@
 
 use std::error::Error;
 
+use crate::preset::PresetDefinition;
+
 /// One TCP socket in the LISTEN state and the process that owns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListenerSocket {
@@ -33,6 +35,8 @@ pub struct ProcessSample {
     pub cwd: Option<String>,
     pub command_line: String,
     pub name: String,
+    /// Read for listeners only, to tell which Preset's process group they are in.
+    pub process_group: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -45,4 +49,25 @@ pub struct HostSample {
     pub sockets: Vec<ListenerSocket>,
     /// Every process on the Host, so children can be found for memory totals.
     pub processes: Vec<ProcessSample>,
+    pub presets: Vec<PresetSample>,
+    pub preset_config_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PresetSample {
+    pub definition: PresetDefinition,
+    /// The last start the Agent recorded; `None` when stopped or never started.
+    pub run: Option<PresetRun>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PresetRun {
+    /// Also the process group ID: the leader is started in a group of its own.
+    pub leader_pid: u32,
+    /// Tells the leader from a later process that reused its PID.
+    pub started_at: u64,
+    /// Written by the leader when the command exits; `None` while it runs or when it was killed.
+    pub exit_code: Option<i32>,
+    /// Whether any process is still in the group, which outlives a leader whose shell exited.
+    pub is_group_alive: bool,
 }

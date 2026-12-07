@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Bumped on any change an older peer cannot read.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -23,6 +23,26 @@ pub enum Request {
     Snapshot,
     /// Stops one Leftover: SIGTERM, then SIGKILL when it outlives the grace period.
     Stop(StopRequest),
+    PresetStart(PresetStartRequest),
+    /// Stops the Preset's whole process group: SIGTERM, then SIGKILL after its grace period.
+    PresetStop(PresetName),
+    /// Stops the Preset if it runs, then starts it like `preset_start`.
+    PresetRestart(PresetStartRequest),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PresetName {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PresetStartRequest {
+    pub name: String,
+    /// False makes the Agent decline to start while another process holds an expected port,
+    /// so the user sees the conflict first; true starts anyway.
+    pub is_port_conflict_accepted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -58,6 +78,8 @@ pub enum Reply {
     Hello(AgentHello),
     Snapshot(Snapshot),
     Stopped(Stopped),
+    PresetStarted(PresetStartResult),
+    PresetStopped(PresetStopped),
     Error(ProtocolError),
 }
 
@@ -83,6 +105,10 @@ pub struct Snapshot {
     pub sampling_error: Option<String>,
     /// Every listening process; one row per server, its ports and listening children folded in.
     pub servers: Vec<Server>,
+    /// Every Preset defined in `presets.toml`, in file order.
+    pub presets: Vec<PresetView>,
+    /// Set when `presets.toml` cannot be read; `presets` then keeps the last good definitions.
+    pub preset_config_error: Option<String>,
     pub duplicate_groups: Vec<DuplicateGroup>,
     pub summary: MemorySummary,
 }
@@ -104,7 +130,9 @@ pub struct Server {
     pub command_line: String,
     pub name: String,
     pub role: ServerRole,
-    /// False for another user's process and for the Agent and its ancestors; `stop` refuses them.
+    /// The Preset that started it, when `role` is `preset`.
+    pub preset: Option<String>,
+    /// True only for a Leftover that `stop` accepts: not another user's, nor the Agent or its ancestors.
     pub is_stoppable: bool,
 }
 
@@ -114,8 +142,67 @@ pub struct Server {
 pub enum ServerRole {
     /// Started by the user, outside any Preset.
     Leftover,
+    /// Started by a running Preset, or by one of its descendants.
+    Preset,
     /// Another user's process, or an app or system service; shown only with "show all".
     Hidden,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PresetView {
+    pub name: String,
+    pub command: String,
+    pub cwd: String,
+    pub expected_ports: Vec<u16>,
+    /// Ports its processes actually listen on, sorted.
+    pub ports: Vec<u16>,
+    pub state: PresetState,
+    /// The process group leader while it runs.
+    pub pid: Option<u32>,
+    /// Resident memory of the whole process tree while it runs.
+    #[ts(type = "number")]
+    pub memory_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
+#[ts(export)]
+pub enum PresetState {
+    Stopped,
+    /// Running, but not every expected port listens yet.
+    Starting,
+    Running,
+    /// `code` is the login shell's exit status (128 + N when the command died of signal N), or
+    /// `None` when the wrapper itself was killed and could not record it.
+    Exited {
+        code: Option<i32>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PresetStartResult {
+    pub name: String,
+    pub is_started: bool,
+    /// Other processes already listening on expected ports; `is_started` is false when there are
+    /// any and the request did not accept them.
+    pub port_conflicts: Vec<PortConflict>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PortConflict {
+    pub port: u16,
+    pub pid: u32,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PresetStopped {
+    pub name: String,
+    pub outcome: StopOutcome,
 }
 
 /// Leftovers on one Host started from the same working folder.
@@ -159,6 +246,8 @@ pub enum StopOutcome {
     Terminated,
     /// Outlived the grace period and was sent SIGKILL.
     Killed,
+    /// Had already exited before the stop; nothing was signalled.
+    AlreadyExited,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -189,6 +278,15 @@ pub enum ProtocolErrorCode {
     SignalFailed,
     /// The process outlived SIGKILL's wait too.
     StillRunning,
+    /// No Preset in `presets.toml` has that name.
+    PresetNotFound,
+    PresetAlreadyRunning,
+    /// The Preset has no process to stop.
+    PresetNotRunning,
+    /// Its log file or process could not be created.
+    PresetStartFailed,
+    /// The Agent hit an internal error while answering.
+    AgentFailure,
 }
 
 pub fn encode_line<T: Serialize>(message: &T) -> serde_json::Result<String> {
@@ -219,7 +317,7 @@ mod tests {
 
         assert_eq!(
             line,
-            "{\"id\":7,\"method\":\"hello\",\"params\":{\"client_version\":\"0.1.0\",\"protocol_version\":3}}\n"
+            "{\"id\":7,\"method\":\"hello\",\"params\":{\"client_version\":\"0.1.0\",\"protocol_version\":4}}\n"
         );
         assert_eq!(decode_line::<ClientMessage>(&line).unwrap(), message);
     }

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use leftlit_core::protocol::{
-    AgentHello, PROTOCOL_VERSION, ProtocolErrorCode, Snapshot, StopRequest, Stopped,
+    AgentHello, PROTOCOL_VERSION, ProtocolErrorCode, Reply, Request, Snapshot,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -27,9 +27,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const RESTART_TIMEOUT: Duration = Duration::from_secs(10);
 const RESTART_RETRY_INTERVAL: Duration = Duration::from_millis(200);
-// Constraint: covers the Agent's 5-second grace period, its 2-second wait after SIGKILL and the
-// fresh sample it takes before answering.
-const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+// Constraint: covers the longest change, stopping a Preset: its 10-second grace period, the
+// 2-second wait after SIGKILL and the fresh sample the Agent takes before answering.
+const CHANGE_TIMEOUT: Duration = Duration::from_secs(20);
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What the popover shows for one Host.
@@ -40,7 +40,7 @@ pub enum HostView {
     Connecting,
     Connected {
         hello: AgentHello,
-        snapshot: Snapshot,
+        snapshot: Box<Snapshot>,
     },
     /// `detail` is technical; the UI shows its own translated message above it.
     Unreachable {
@@ -48,16 +48,25 @@ pub enum HostView {
     },
 }
 
-/// Why a Stop did not happen. `code` is set when the Agent refused it; `detail` is technical,
-/// and the UI shows its own translated message above it.
+/// Why a request that changes the Host did not happen. `code` is set when the Agent refused it;
+/// `detail` is technical, and the UI shows its own translated message above it.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "../host/")]
-pub struct StopFailure {
+pub struct RequestFailure {
     pub code: Option<ProtocolErrorCode>,
     pub detail: String,
 }
 
-impl From<AgentClientError> for StopFailure {
+impl RequestFailure {
+    pub fn unexpected(reply: &Reply) -> Self {
+        Self {
+            code: None,
+            detail: format!("the Agent answered with {reply:?}"),
+        }
+    }
+}
+
+impl From<AgentClientError> for RequestFailure {
     fn from(error: AgentClientError) -> Self {
         match error {
             AgentClientError::Rejected(refusal) => Self {
@@ -110,23 +119,23 @@ impl LocalHost {
         self.wake.notify_one();
     }
 
-    /// Uses a connection of its own so polling goes on during the grace period, then refreshes
-    /// at once so a stopped server leaves the list.
-    pub async fn stop(&self, request: StopRequest) -> Result<Stopped, StopFailure> {
+    /// Sends a request that changes the Host (Stop, Preset start or stop) on a connection of its
+    /// own, so polling goes on during a grace period, then refreshes at once to show the effect.
+    pub async fn change(&self, request: Request) -> Result<Reply, RequestFailure> {
         if let Err(detail) = &self.registration {
-            return Err(StopFailure {
+            return Err(RequestFailure {
                 code: None,
                 detail: detail.clone(),
             });
         }
         let result = match open_session(&self.socket).await {
-            Ok(mut session) => tokio::time::timeout(STOP_TIMEOUT, session.stop(request))
+            Ok(mut session) => tokio::time::timeout(CHANGE_TIMEOUT, session.request(request))
                 .await
-                .unwrap_or(Err(AgentClientError::Timeout(STOP_TIMEOUT))),
+                .unwrap_or(Err(AgentClientError::Timeout(CHANGE_TIMEOUT))),
             Err(error) => Err(error),
         };
         self.refresh_now();
-        result.map_err(StopFailure::from)
+        result.map_err(RequestFailure::from)
     }
 }
 
@@ -168,7 +177,7 @@ async fn poll(host: &LocalHost, session: &mut Option<AgentSession<UnixStream>>) 
     match with_timeout(active.snapshot()).await {
         Ok(snapshot) => HostView::Connected {
             hello: active.hello().clone(),
-            snapshot,
+            snapshot: Box::new(snapshot),
         },
         Err(error) => {
             // A broken connection is reopened on the next poll.

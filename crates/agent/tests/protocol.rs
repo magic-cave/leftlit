@@ -5,15 +5,18 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use leftlit_core::paths;
 use leftlit_core::protocol::{
-    AgentHello, AgentMessage, ClientHello, ClientMessage, PROTOCOL_VERSION, ProtocolErrorCode,
-    Reply, Request, Server, ServerRole, Snapshot, StopOutcome, StopRequest, Stopped, decode_line,
-    encode_line,
+    AgentHello, AgentMessage, ClientHello, ClientMessage, PROTOCOL_VERSION, PresetName,
+    PresetStartRequest, PresetStartResult, PresetState, PresetStopped, PresetView,
+    ProtocolErrorCode, Reply, Request, Server, ServerRole, Snapshot, StopOutcome, StopRequest,
+    Stopped, decode_line, encode_line,
 };
+use rustix::process::{Pid as GroupId, Signal, kill_process_group, test_kill_process_group};
 use tempfile::TempDir;
 
 const AGENT: &str = env!("CARGO_BIN_EXE_leftlit-agent");
@@ -22,32 +25,58 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(15);
 const LISTEN_HELPER_ENV: &str = "LEFTLIT_TEST_LISTEN_HELPER";
 const LISTEN_HELPER_TEST: &str = "snapshot::listen_helper";
+const LISTEN_PORT_ENV: &str = "LEFTLIT_TEST_LISTEN_PORT";
 // Constraint: matches the Agent's grace period for a Leftover between SIGTERM and SIGKILL.
 const LEFTOVER_GRACE: Duration = Duration::from_secs(5);
 const PID_OF_INIT: u32 = 1;
 const EXIT_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// The Agent's state and config folders, kept apart from the Agent so a restarted Agent finds
+/// the same Preset runs.
+struct AgentDirs {
+    state: TempDir,
+    config: TempDir,
+}
+
+impl AgentDirs {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: tempfile::tempdir().expect("temp state folder"),
+            config: tempfile::tempdir().expect("temp config folder"),
+        })
+    }
+
+    fn write_presets(&self, toml: &str) {
+        std::fs::write(paths::presets_path(self.config.path()), toml).unwrap();
+    }
+}
+
 struct RunningAgent {
     child: Child,
-    state_dir: TempDir,
+    dirs: Arc<AgentDirs>,
 }
 
 impl RunningAgent {
     fn start() -> Self {
-        let state_dir = tempfile::tempdir().expect("temp state folder");
+        Self::start_in(AgentDirs::new())
+    }
+
+    fn start_in(dirs: Arc<AgentDirs>) -> Self {
         let child = Command::new(AGENT)
             .arg("serve")
             .arg("--state-dir")
-            .arg(state_dir.path())
+            .arg(dirs.state.path())
+            .arg("--config-dir")
+            .arg(dirs.config.path())
             .spawn()
             .expect("spawn the Agent");
-        let agent = Self { child, state_dir };
+        let agent = Self { child, dirs };
         agent.wait_for_socket();
         agent
     }
 
     fn socket(&self) -> PathBuf {
-        paths::socket_path(self.state_dir.path())
+        paths::socket_path(self.dirs.state.path())
     }
 
     fn wait_for_socket(&self) {
@@ -123,7 +152,7 @@ mod socket {
         let agent = RunningAgent::start();
 
         assert_eq!(mode_of(&agent.socket()), 0o600);
-        assert_eq!(mode_of(agent.state_dir.path()), 0o700);
+        assert_eq!(mode_of(agent.dirs.state.path()), 0o700);
     }
 
     #[test]
@@ -189,7 +218,7 @@ mod socket {
 
         let second = Command::new(AGENT)
             .arg("--state-dir")
-            .arg(agent.state_dir.path())
+            .arg(agent.dirs.state.path())
             .output()
             .unwrap();
 
@@ -207,7 +236,7 @@ mod bridge {
         let mut bridge = Command::new(AGENT)
             .arg("bridge")
             .arg("--state-dir")
-            .arg(agent.state_dir.path())
+            .arg(agent.dirs.state.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -356,7 +385,8 @@ mod snapshot {
         if std::env::var_os(LISTEN_HELPER_ENV).is_none() {
             return;
         }
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = std::env::var(LISTEN_PORT_ENV).map_or(0, |port| port.parse().unwrap());
+        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
         println!("{}", listener.local_addr().unwrap().port());
         std::io::stdout().flush().unwrap();
         loop {
@@ -533,5 +563,273 @@ mod stop {
         let reply = request_stop(&mut stream, PID_OF_INIT, 0);
 
         assert_refused(&reply, ProtocolErrorCode::NotYourProcess);
+    }
+}
+
+fn send(stream: &mut UnixStream, request: Request) -> Reply {
+    let line = encode_line(&ClientMessage { id: 21, request }).unwrap();
+    exchange(stream, &line).reply
+}
+
+fn start_preset(stream: &mut UnixStream, name: &str, is_port_conflict_accepted: bool) -> Reply {
+    send(
+        stream,
+        Request::PresetStart(PresetStartRequest {
+            name: name.into(),
+            is_port_conflict_accepted,
+        }),
+    )
+}
+
+fn stop_preset(stream: &mut UnixStream, name: &str) -> Reply {
+    send(
+        stream,
+        Request::PresetStop(PresetName { name: name.into() }),
+    )
+}
+
+fn preset_view(snapshot: &Snapshot, name: &str) -> PresetView {
+    snapshot
+        .presets
+        .iter()
+        .find(|preset| preset.name == name)
+        .cloned()
+        .unwrap_or_else(|| panic!("no Preset {name}: {:?}", snapshot.presets))
+}
+
+fn wait_for_preset_state(stream: &mut UnixStream, name: &str, state: PresetState) -> PresetView {
+    let snapshot = wait_for_snapshot(stream, |snapshot| {
+        snapshot
+            .presets
+            .iter()
+            .any(|preset| preset.name == name && preset.state == state)
+    });
+    preset_view(&snapshot, name)
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// A Preset whose server is the listen helper on `port`, with a `sleep` child that must die with it.
+fn listening_preset(name: &str, port: u16) -> String {
+    let helper = std::env::current_exe().unwrap();
+    format!(
+        r#"
+[[preset]]
+name = "{name}"
+command = '''sleep 300 & exec '{helper}' {LISTEN_HELPER_TEST} --exact --ignored --nocapture'''
+cwd = "/"
+ports = [{port}]
+env = {{ {LISTEN_HELPER_ENV} = "1", {LISTEN_PORT_ENV} = "{port}" }}
+"#,
+        helper = helper.display()
+    )
+}
+
+/// Kills a Preset's process group if a test fails before stopping it.
+struct GroupGuard(GroupId);
+
+impl GroupGuard {
+    fn of(view: &PresetView) -> Self {
+        let leader = view.pid.expect("a running Preset has a leader");
+        Self(GroupId::from_raw(i32::try_from(leader).unwrap()).unwrap())
+    }
+
+    fn is_alive(&self) -> bool {
+        test_kill_process_group(self.0).is_ok()
+    }
+}
+
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        let _ = kill_process_group(self.0, Signal::KILL);
+    }
+}
+
+mod preset {
+    use super::*;
+
+    #[test]
+    fn owns_its_port_and_stopping_ends_the_whole_group() {
+        let port = free_port();
+        let dirs = AgentDirs::new();
+        dirs.write_presets(&listening_preset("demo", port));
+        let agent = RunningAgent::start_in(dirs);
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+
+        let started = start_preset(&mut stream, "demo", false);
+        let view = wait_for_preset_state(&mut stream, "demo", PresetState::Running);
+        let group = GroupGuard::of(&view);
+        let snapshot = request_snapshot(&mut stream);
+        let stopped = stop_preset(&mut stream, "demo");
+
+        assert_eq!(
+            started,
+            Reply::PresetStarted(PresetStartResult {
+                name: "demo".into(),
+                is_started: true,
+                port_conflicts: Vec::new(),
+            })
+        );
+        assert_eq!(view.ports, vec![port]);
+        let server = snapshot
+            .servers
+            .iter()
+            .find(|server| server.ports.contains(&port))
+            .unwrap();
+        assert_eq!(server.role, ServerRole::Preset);
+        assert_eq!(server.preset.as_deref(), Some("demo"));
+        assert_eq!(
+            stopped,
+            Reply::PresetStopped(PresetStopped {
+                name: "demo".into(),
+                outcome: StopOutcome::Terminated,
+            })
+        );
+        assert!(!group.is_alive());
+        assert_eq!(
+            preset_view(&request_snapshot(&mut stream), "demo").state,
+            PresetState::Stopped
+        );
+    }
+
+    #[test]
+    fn outlives_an_agent_restart_and_is_owned_again() {
+        let port = free_port();
+        let dirs = AgentDirs::new();
+        dirs.write_presets(&listening_preset("demo", port));
+        let first = RunningAgent::start_in(Arc::clone(&dirs));
+        let mut stream = UnixStream::connect(first.socket()).unwrap();
+        start_preset(&mut stream, "demo", false);
+        let before = wait_for_preset_state(&mut stream, "demo", PresetState::Running);
+        let group = GroupGuard::of(&before);
+
+        drop(stream);
+        drop(first);
+        let second = RunningAgent::start_in(dirs);
+        let mut stream = UnixStream::connect(second.socket()).unwrap();
+        let after = wait_for_preset_state(&mut stream, "demo", PresetState::Running);
+        let stopped = stop_preset(&mut stream, "demo");
+
+        assert_eq!(after.pid, before.pid);
+        assert!(matches!(stopped, Reply::PresetStopped(_)), "{stopped:?}");
+        assert!(!group.is_alive());
+    }
+
+    #[test]
+    fn keeps_a_server_whose_shell_exited_as_the_presets_while_its_group_lives() {
+        let port = free_port();
+        let helper = std::env::current_exe().unwrap();
+        let dirs = AgentDirs::new();
+        dirs.write_presets(&format!(
+            r#"
+[[preset]]
+name = "forked"
+command = '''('{helper}' {LISTEN_HELPER_TEST} --exact --ignored --nocapture &); exit 0'''
+cwd = "/"
+ports = [{port}]
+env = {{ {LISTEN_HELPER_ENV} = "1", {LISTEN_PORT_ENV} = "{port}" }}
+"#,
+            helper = helper.display()
+        ));
+        let agent = RunningAgent::start_in(dirs);
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+
+        start_preset(&mut stream, "forked", false);
+        let snapshot = wait_for_snapshot(&mut stream, |snapshot| {
+            snapshot
+                .servers
+                .iter()
+                .any(|server| server.ports.contains(&port))
+        });
+        let view = preset_view(&snapshot, "forked");
+        let group = GroupGuard::of(&view);
+        let server = snapshot
+            .servers
+            .iter()
+            .find(|server| server.ports.contains(&port))
+            .unwrap();
+
+        assert_eq!(server.role, ServerRole::Preset, "{snapshot:#?}");
+        assert_eq!(view.state, PresetState::Running);
+        assert!(matches!(
+            stop_preset(&mut stream, "forked"),
+            Reply::PresetStopped(_)
+        ));
+        assert!(!group.is_alive());
+    }
+
+    #[test]
+    fn keeps_a_run_visible_and_stoppable_after_its_definition_is_removed() {
+        let port = free_port();
+        let dirs = AgentDirs::new();
+        dirs.write_presets(&listening_preset("demo", port));
+        let agent = RunningAgent::start_in(Arc::clone(&dirs));
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        start_preset(&mut stream, "demo", false);
+        let view = wait_for_preset_state(&mut stream, "demo", PresetState::Running);
+        let group = GroupGuard::of(&view);
+
+        dirs.write_presets("# every Preset removed\n");
+        thread::sleep(Duration::from_secs(3));
+        let after = preset_view(&request_snapshot(&mut stream), "demo");
+        let stopped = stop_preset(&mut stream, "demo");
+
+        assert_eq!(after.state, PresetState::Running);
+        assert!(matches!(stopped, Reply::PresetStopped(_)), "{stopped:?}");
+        assert!(!group.is_alive());
+        assert!(
+            request_snapshot(&mut stream)
+                .presets
+                .iter()
+                .all(|preset| preset.name != "demo")
+        );
+    }
+
+    #[test]
+    fn reports_the_exit_code_once_the_command_exits() {
+        let dirs = AgentDirs::new();
+        dirs.write_presets("[[preset]]\nname = \"fails\"\ncommand = \"exit 3\"\ncwd = \"/\"\n");
+        let agent = RunningAgent::start_in(dirs);
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+
+        start_preset(&mut stream, "fails", false);
+
+        let view =
+            wait_for_preset_state(&mut stream, "fails", PresetState::Exited { code: Some(3) });
+        assert_eq!(view.pid, None);
+    }
+
+    #[test]
+    fn declines_to_start_while_another_process_holds_an_expected_port() {
+        let project = tempfile::tempdir().unwrap();
+        let holder = ChildListener::start_in(project.path());
+        let dirs = AgentDirs::new();
+        dirs.write_presets(&listening_preset("demo", holder.port));
+        let agent = RunningAgent::start_in(dirs);
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        wait_for_server(&mut stream, holder.pid());
+
+        let reply = start_preset(&mut stream, "demo", false);
+
+        let Reply::PresetStarted(result) = reply else {
+            panic!("expected a start result, got {reply:?}");
+        };
+        assert!(!result.is_started);
+        let conflicts: Vec<(u16, u32)> = result
+            .port_conflicts
+            .iter()
+            .map(|conflict| (conflict.port, conflict.pid))
+            .collect();
+        assert_eq!(conflicts, vec![(holder.port, holder.pid())]);
+        assert_eq!(
+            preset_view(&request_snapshot(&mut stream), "demo").state,
+            PresetState::Stopped
+        );
     }
 }

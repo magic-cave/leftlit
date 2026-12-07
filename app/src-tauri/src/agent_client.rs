@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use leftlit_core::protocol::{
     AgentHello, AgentMessage, ClientHello, ClientMessage, PROTOCOL_VERSION, ProtocolError, Reply,
-    Request, Snapshot, StopRequest, Stopped, decode_line, encode_line,
+    Request, Snapshot, decode_line, encode_line,
 };
 use tokio::io::{
     AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadHalf, WriteHalf,
@@ -103,14 +103,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AgentSession<S> {
         }
     }
 
-    pub async fn stop(&mut self, request: StopRequest) -> Result<Stopped, AgentClientError> {
-        match self.request(Request::Stop(request)).await? {
-            Reply::Stopped(stopped) => Ok(stopped),
-            other => Err(unexpected(0, other)),
-        }
-    }
-
-    async fn request(&mut self, request: Request) -> Result<Reply, AgentClientError> {
+    /// Sends one request and returns its reply; an Agent error becomes [`AgentClientError::Rejected`].
+    pub async fn request(&mut self, request: Request) -> Result<Reply, AgentClientError> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
         let line = encode_line(&ClientMessage { id, request })?;
@@ -168,6 +162,8 @@ mod tests {
             home: "/home/me".into(),
             sampling_error: None,
             servers: Vec::new(),
+            presets: Vec::new(),
+            preset_config_error: None,
             duplicate_groups: Vec::new(),
             summary: MemorySummary {
                 server_count: 0,

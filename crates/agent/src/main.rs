@@ -2,6 +2,7 @@
 
 mod bridge;
 mod observe;
+mod presets;
 mod server;
 mod stop;
 
@@ -18,6 +19,10 @@ struct Cli {
     #[arg(long, global = true, value_name = "DIR")]
     state_dir: Option<PathBuf>,
 
+    /// Folder holding presets.toml; defaults to ~/.config/leftlit.
+    #[arg(long, global = true, value_name = "DIR")]
+    config_dir: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -33,8 +38,21 @@ enum Command {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let home = std::env::var("HOME").unwrap_or_default();
-    let state_dir = match cli.state_dir.map_or_else(home_state_dir, Ok) {
-        Ok(dir) => dir,
+    let dirs = cli
+        .state_dir
+        .map_or_else(
+            || home_dir().map(|home| paths::default_state_dir(&home)),
+            Ok,
+        )
+        .and_then(|state_dir| {
+            let config_dir = cli.config_dir.map_or_else(
+                || home_dir().map(|home| paths::default_config_dir(&home)),
+                Ok,
+            )?;
+            Ok((state_dir, config_dir))
+        });
+    let (state_dir, config_dir) = match dirs {
+        Ok(dirs) => dirs,
         Err(message) => {
             eprintln!("leftlit-agent: {message}");
             return ExitCode::FAILURE;
@@ -43,7 +61,9 @@ fn main() -> ExitCode {
     let socket = paths::socket_path(&state_dir);
 
     let result = match cli.command.unwrap_or(Command::Serve) {
-        Command::Serve => server::run(&state_dir, &socket, home).map_err(|error| error.to_string()),
+        Command::Serve => {
+            server::run(&state_dir, &config_dir, &socket, home).map_err(|error| error.to_string())
+        }
         Command::Bridge => bridge::run(&socket).map_err(|error| error.to_string()),
     };
     match result {
@@ -55,8 +75,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn home_state_dir() -> Result<PathBuf, String> {
+fn home_dir() -> Result<PathBuf, String> {
     std::env::var_os("HOME")
-        .map(|home| paths::default_state_dir(&PathBuf::from(home)))
-        .ok_or_else(|| "HOME is not set; pass --state-dir".to_string())
+        .map(PathBuf::from)
+        .ok_or_else(|| "HOME is not set; pass --state-dir and --config-dir".to_string())
 }

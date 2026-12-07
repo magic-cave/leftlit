@@ -14,6 +14,7 @@ import { useLocale, useTranslate } from './i18n';
 import type { DuplicateGroup } from './protocol/DuplicateGroup';
 import type { Server } from './protocol/Server';
 import type { Snapshot } from './protocol/Snapshot';
+import { PresetSection } from './PresetSection';
 import { ServerRow } from './ServerRow';
 
 export const HostSection = ({ view, isShowingAll }: { view: HostView; isShowingAll: boolean }) => {
@@ -80,15 +81,23 @@ const HostServers = ({ snapshot, isShowingAll }: { snapshot: Snapshot; isShowing
     <ServerRow key={server.pid} server={server} home={snapshot.home} sampledAtMs={snapshot.sampled_at_ms} />
   );
 
+  const presetSection = (snapshot.presets.length > 0 || snapshot.preset_config_error) && (
+    <PresetSection presets={snapshot.presets} configError={snapshot.preset_config_error} home={snapshot.home} />
+  );
+
   if (snapshot.summary.server_count === 0 && !isShowingAll) {
     return (
-      <Text type="supporting" color="secondary">
-        {t('noServers')}
-      </Text>
+      <Stack gap={2}>
+        {presetSection}
+        <Text type="supporting" color="secondary">
+          {t('noServers')}
+        </Text>
+      </Stack>
     );
   }
   return (
     <Stack gap={2}>
+      {presetSection}
       {groups.map((group) => (
         <DuplicateGroupBlock key={group.cwd} group={group}>
           {group.pids.flatMap((pid) => {
