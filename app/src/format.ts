@@ -1,4 +1,5 @@
 import type { Locale, Translate } from './i18n';
+import type { Server } from './protocol/Server';
 
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
@@ -31,3 +32,9 @@ export const shortenPath = (path: string, home: string): string =>
   home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path;
 
 export const folderName = (path: string): string => path.split('/').filter(Boolean).pop() ?? path;
+
+/** The project folder's name, or the process name for an app or service running from `/`. */
+export const serverTitle = (server: Server): string => {
+  const folder = server.cwd ? folderName(server.cwd) : '';
+  return folder && folder !== '/' ? folder : server.name;
+};

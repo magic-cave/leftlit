@@ -20,7 +20,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token } from '@astryxdesign/core/Token';
 import { useMemo, useState } from 'react';
 import { backToPopover } from './agent';
-import { folderName, formatBytes, formatUptime, shortenPath } from './format';
+import { formatBytes, formatUptime, serverTitle, shortenPath } from './format';
 import type { HostView } from './host/HostView';
 import { useLocale, useTranslate, type Translate } from './i18n';
 import type { MessageKey } from './i18n/en';
@@ -70,7 +70,7 @@ const toRows = (snapshot: Snapshot): Row[] => {
     id: String(server.pid),
     server,
     kind: kindOf(server),
-    title: server.preset ?? (server.cwd ? folderName(server.cwd) : server.name),
+    title: server.preset ?? serverTitle(server),
     memory: server.memory_bytes,
     port: server.ports[0] ?? 0,
     cpu: server.cpu_percent,

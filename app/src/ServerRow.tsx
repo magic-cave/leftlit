@@ -4,7 +4,7 @@ import { Stack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { openPort } from './agent';
-import { folderName, formatBytes, formatUptime, shortenPath } from './format';
+import { formatBytes, formatUptime, serverTitle, shortenPath } from './format';
 import { useLocale, useTranslate } from './i18n';
 import type { Server } from './protocol/Server';
 import { StopButton } from './StopButton';
@@ -15,7 +15,7 @@ export const ServerRow = ({ server, home, sampledAtMs }: { server: Server; home:
   const t = useTranslate();
   const locale = useLocale();
   const cwd = server.cwd ? shortenPath(server.cwd, home) : null;
-  const title = server.cwd ? folderName(server.cwd) : server.name;
+  const title = serverTitle(server);
   const isStoppable = server.role === 'leftover' && server.is_stoppable;
   const uptimeSeconds = Math.max(0, sampledAtMs / MILLISECONDS_PER_SECOND - server.started_at);
 

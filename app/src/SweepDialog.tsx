@@ -7,9 +7,8 @@ import { Stack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { useRef, useState, type ReactNode } from 'react';
 import { planSweep, sweep } from './agent';
-import { folderName, formatBytes } from './format';
+import { formatBytes, serverTitle } from './format';
 import { useLocale, useTranslate } from './i18n';
-import type { Server } from './protocol/Server';
 import type { SweepPlan } from './protocol/SweepPlan';
 import type { SweepResult } from './protocol/SweepResult';
 import type { SweepSelection } from './protocol/SweepSelection';
@@ -25,7 +24,6 @@ type Phase =
 
 const DIALOG_WIDTH = 360;
 
-const serverTitle = (server: Server) => (server.cwd ? folderName(server.cwd) : server.name);
 
 /**
  * A Sweep in three steps: plan, confirm in a sheet, then the outcome; cancelling stops nothing.
