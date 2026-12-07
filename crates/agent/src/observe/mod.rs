@@ -122,9 +122,7 @@ impl Sampler {
 
     fn process_samples(&self, sockets: &[ListenerSocket]) -> Vec<ProcessSample> {
         let listener_pids: HashSet<u32> = sockets.iter().map(|socket| socket.pid).collect();
-        self.system
-            .processes()
-            .values()
+        whole_processes(&self.system)
             .map(|process| ProcessSample {
                 pid: process.pid().as_u32(),
                 parent_pid: process.parent().map(Pid::as_u32),
@@ -142,6 +140,15 @@ impl Sampler {
             })
             .collect()
     }
+}
+
+/// Linux lists each thread as a process of its own; counted as children, a server's threads
+/// would multiply its memory.
+fn whole_processes(system: &System) -> impl Iterator<Item = &Process> {
+    system
+        .processes()
+        .values()
+        .filter(|process| process.thread_kind().is_none())
 }
 
 pub fn new_system() -> Result<System, SamplerError> {
@@ -218,4 +225,45 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn threads_are_not_counted_as_processes() {
+        let parked: Vec<_> = (0..3)
+            .map(|_| {
+                std::thread::spawn(|| std::thread::park_timeout(std::time::Duration::from_secs(5)))
+            })
+            .collect();
+        let own_pid = std::process::id();
+        let thread_ids: Vec<u32> = std::fs::read_dir("/proc/self/task")
+            .unwrap()
+            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+            .filter(|tid| *tid != own_pid)
+            .collect();
+        let mut system = new_system().unwrap();
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+
+        let pids: HashSet<u32> = whole_processes(&system)
+            .map(|process| process.pid().as_u32())
+            .collect();
+
+        assert!(pids.contains(&own_pid));
+        assert!(!thread_ids.is_empty());
+        assert!(
+            thread_ids.iter().all(|tid| !pids.contains(tid)),
+            "{thread_ids:?}"
+        );
+        for thread in parked {
+            thread.thread().unpark();
+            thread.join().unwrap();
+        }
+    }
 }
