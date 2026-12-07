@@ -76,8 +76,13 @@ pub fn stop_refusal(
     None
 }
 
-pub fn is_in_default_view(process: &ProcessSample, current_uid: u32) -> bool {
-    process.uid == Some(current_uid) && process.cwd.as_deref().is_some_and(|cwd| cwd != SYSTEM_CWD)
+/// Apps and services run from `/` on macOS and from the home folder itself as systemd user
+/// services on Linux; a dev server runs from a project folder.
+pub fn is_in_default_view(process: &ProcessSample, current_uid: u32, home: &str) -> bool {
+    process.uid == Some(current_uid)
+        && process.cwd.as_deref().is_some_and(|cwd| {
+            cwd != SYSTEM_CWD && cwd.trim_end_matches('/') != home.trim_end_matches('/')
+        })
 }
 
 struct ProcessTree<'a> {
@@ -199,7 +204,7 @@ fn collect_servers(
             let preset = tree.owning_preset(pid, live_leaders);
             let role = if preset.is_some() {
                 ServerRole::Preset
-            } else if is_in_default_view(process, sample.current_uid) {
+            } else if is_in_default_view(process, sample.current_uid, &sample.home) {
                 ServerRole::Leftover
             } else {
                 ServerRole::Hidden
@@ -330,6 +335,7 @@ mod tests {
 
     const ME: u32 = 501;
     const SOMEONE_ELSE: u32 = 0;
+    const HOME: &str = "/Users/me";
     const PROJECT: &str = "/Users/me/dev/web";
     const MIB: u64 = 1024 * 1024;
     const AGENT: u32 = 77;
@@ -379,12 +385,18 @@ mod tests {
 
         #[test]
         fn shows_my_process_started_in_a_project_folder() {
-            assert!(is_in_default_view(&process(10, 1, PROJECT), ME));
+            assert!(is_in_default_view(&process(10, 1, PROJECT), ME, HOME));
         }
 
         #[test]
         fn hides_apps_and_services_whose_working_folder_is_root() {
-            assert!(!is_in_default_view(&process(10, 1, "/"), ME));
+            assert!(!is_in_default_view(&process(10, 1, "/"), ME, HOME));
+        }
+
+        #[test]
+        fn hides_user_services_whose_working_folder_is_the_home_folder() {
+            assert!(!is_in_default_view(&process(10, 1, HOME), ME, HOME));
+            assert!(!is_in_default_view(&process(11, 1, "/Users/me/"), ME, HOME));
         }
 
         #[test]
@@ -392,7 +404,7 @@ mod tests {
             let mut other = process(10, 1, PROJECT);
             other.uid = Some(SOMEONE_ELSE);
 
-            assert!(!is_in_default_view(&other, ME));
+            assert!(!is_in_default_view(&other, ME, HOME));
         }
 
         #[test]
@@ -402,8 +414,8 @@ mod tests {
             let mut no_owner = process(11, 1, PROJECT);
             no_owner.uid = None;
 
-            assert!(!is_in_default_view(&no_cwd, ME));
-            assert!(!is_in_default_view(&no_owner, ME));
+            assert!(!is_in_default_view(&no_cwd, ME, HOME));
+            assert!(!is_in_default_view(&no_owner, ME, HOME));
         }
     }
 
