@@ -107,9 +107,24 @@ async fn answer_connection(stream: UnixStream) -> io::Result<()> {
         let encoded = encode_line(&reply).map_err(io::Error::other)?;
         writer.write_all(encoded.as_bytes()).await?;
         if is_oversized {
-            // The rest of that line would be read as garbage requests; the client must reconnect.
+            skip_rest_of_line(&mut reader).await?;
+        }
+    }
+}
+
+/// Drops the unread tail of an oversized line so the next request starts on a line boundary.
+async fn skip_rest_of_line<R: AsyncBufReadExt + Unpin>(reader: &mut R) -> io::Result<()> {
+    loop {
+        let buffer = reader.fill_buf().await?;
+        if buffer.is_empty() {
             return Ok(());
         }
+        if let Some(newline) = buffer.iter().position(|&byte| byte == b'\n') {
+            reader.consume(newline + 1);
+            return Ok(());
+        }
+        let length = buffer.len();
+        reader.consume(length);
     }
 }
 

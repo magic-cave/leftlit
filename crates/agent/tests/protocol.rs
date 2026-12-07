@@ -151,23 +151,25 @@ mod socket {
     }
 
     #[test]
-    fn answers_an_oversized_line_with_an_error_and_closes() {
+    fn rejects_an_oversized_line_and_reads_the_next_one() {
         let agent = RunningAgent::start();
         let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        let mut oversized = vec![b'a'; 100 * 1024];
+        oversized.push(b'\n');
 
-        stream.write_all(&vec![b'a'; 64 * 1024 + 1]).unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        stream.write_all(&oversized).unwrap();
         let mut reply = String::new();
-        reader.read_line(&mut reply).unwrap();
-        let mut after = String::new();
-        let bytes_after = reader.read_line(&mut after).unwrap();
+        BufReader::new(stream.try_clone().unwrap())
+            .read_line(&mut reply)
+            .unwrap();
+        let greeted = exchange(&mut stream, &hello_line(5));
 
         let rejected: AgentMessage = decode_line(&reply).unwrap();
         assert!(matches!(
             rejected.reply,
             Reply::Error(ref error) if error.code == ProtocolErrorCode::InvalidMessage
         ));
-        assert_eq!(bytes_after, 0);
+        assert_eq!(greeted.id, 5);
     }
 
     #[test]
