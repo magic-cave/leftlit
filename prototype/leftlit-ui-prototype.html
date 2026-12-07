@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- PROTOTYPE, throwaway: three structurally different Leftlit layouts on one page, switch with ?variant=A|B|C or ←/→. In-memory fake data only. -->
+<!-- PROTOTYPE, throwaway: D = recommended A+C hybrid that expands to B; A/B/C = three structurally different Leftlit layouts on one page, switch with ?variant=A|B|C or ←/→. In-memory fake data only. -->
 <html lang="ko">
 <head>
 <meta charset="utf-8">
@@ -126,14 +126,15 @@ button{font:inherit;color:inherit;cursor:pointer}
 
 /* ---------- Variant C: project-first, waste meter ---------- */
 .C{width:420px;max-height:680px;display:flex;flex-direction:column}
-.C .hero{padding:14px 14px 12px;border-bottom:.5px solid var(--line)}
-.C .hero .big{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.C .hero .big small{font-size:13px;font-weight:500;color:var(--text-2);margin-left:4px}
-.C .hero .row{display:flex;align-items:flex-end;gap:10px}
-.C .hero .stack{display:flex;height:8px;border-radius:4px;overflow:hidden;margin:10px 0 6px;background:var(--line)}
-.C .hero .stack i{display:block;height:100%}
-.C .legend{display:flex;gap:12px;font-size:11px;color:var(--text-2)}
-.C .legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:-1px;background:var(--c)}
+.hero{padding:14px 14px 12px;border-bottom:.5px solid var(--line)}
+.hero .big{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.hero .big small{font-size:13px;font-weight:500;color:var(--text-2);margin-left:4px}
+.hero-row .btn{white-space:nowrap}
+.hero-row,.hero .row{display:flex;align-items:flex-end;gap:10px}
+.hero .stack{display:flex;height:8px;border-radius:4px;overflow:hidden;margin:10px 0 6px;background:var(--line)}
+.hero .stack i{display:block;height:100%}
+.legend{display:flex;gap:12px;font-size:11px;color:var(--text-2)}
+.legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:-1px;background:var(--c)}
 .C .tabs{display:flex;gap:4px;padding:8px 10px 4px}
 .C .tabs button{border:0;background:transparent;padding:4px 9px;border-radius:6px;color:var(--text-2);font-size:12px}
 .C .tabs button.on{background:var(--chip);color:var(--text);font-weight:600}
@@ -284,8 +285,21 @@ const stopIcon = `<svg width="12" height="12" viewBox="0 0 12 12"><rect x="2.5" 
 const fakeLog = name => [`> ${name}@0.0.0 dev`,`> vite`,``,`  VITE v7.2.4  ready in 412 ms`,``,`  ➜  Local:   http://localhost:5173/`,`  ➜  Network: use --host to expose`,`4:10:02 PM [vite] hmr update /src/App.tsx`,`4:11:47 PM [vite] page reload src/main.tsx`].join('\n');
 
 /* ===== Variant A: menu-bar popover, Host → Preset / Leftover ===== */
-function VariantA(){
-  let h = `<div class="panel A"><header><b>Leftlit</b><span class="chip">${runningCount()}개 켜짐</span><span style="margin-left:auto" class="muted">남은 서버 ${fmtMem(totalLeftMem())}</span></header><div class="scroll">`;
+function summaryHero(){
+  const online=S.hosts.filter(h=>h.online).map(h=>h.id);
+  const presMem=S.presets.filter(p=>online.includes(p.host)).reduce((a,p)=>a+p.mem,0);
+  const dupT=allKeepNewestTargets(); const dupMem=dupT.reduce((a,l)=>a+l.mem,0);
+  const leftMem=totalLeftMem()-dupMem; const tot=presMem+leftMem+dupMem; const pct=v=>tot?v/tot*100:0;
+  return `<div class="hero"><div style="display:flex;align-items:center"><span class="muted" style="font-size:11px;font-weight:600">켜 둔 개발 서버가 쓰는 메모리</span>
+      <button class="btn ghost" style="margin-left:auto" title="크게 보기" onclick="setV('B')">⤢ 크게 보기</button></div>
+    <div class="hero-row"><div class="big">${fmtMem(tot)}<small>${runningCount()}개 서버 · ${online.length}개 Host</small></div>
+    <button class="btn primary" style="margin-left:auto" onclick="sweep(allKeepNewestTargets(),'모든 중복: 최근 것만 남기기')">${dupT.length?`중복 ${dupT.length}개 정리 · ${fmtMem(dupMem)}`:'중복 없음'}</button></div>
+    <div class="stack"><i style="width:${pct(presMem)}%;background:var(--ok)"></i><i style="width:${pct(leftMem)}%;background:var(--accent)"></i><i style="width:${pct(dupMem)}%;background:var(--warn)"></i></div>
+    <div class="legend"><span style="--c:var(--ok)">Preset ${fmtMem(presMem)}</span><span style="--c:var(--accent)">남은 서버 ${fmtMem(leftMem)}</span><span style="--c:var(--warn)">중복 ${fmtMem(dupMem)}</span></div></div>`;
+}
+const VariantD = () => VariantA({hero:true});
+function VariantA(opts={}){
+  let h = opts.hero ? `<div class="panel A" style="width:400px">${summaryHero()}<div class="scroll">` : `<div class="panel A"><header><b>Leftlit</b><span class="chip">${runningCount()}개 켜짐</span><span style="margin-left:auto" class="muted">남은 서버 ${fmtMem(totalLeftMem())}</span></header><div class="scroll">`;
   for(const ho of S.hosts){
     const pres=S.presets.filter(p=>p.host===ho.id);
     h+=`<div class="host"><div class="host-h"><span class="dot ${ho.online?'run':'off'}"></span>${ho.name}<span class="sp faint">${ho.sub}</span></div>`;
@@ -310,7 +324,7 @@ function VariantA(){
     if(S.showAll){ for(const x of S.hidden.filter(x=>x.host===ho.id)) h+=`<div class="row faint"><div class="grow"><div class="name">${x.cmd.split('/').pop()}</div><div class="meta">시스템·앱 · ${fmtMem(x.mem)}</div></div><span class="mono">${x.ports.join(' · ')}</span></div>`; }
     h+=`</div>`;
   }
-  h+=`</div><footer><button class="btn" onclick="sweep(allKeepNewestTargets(),'모든 중복: 최근 것만 남기기')">중복 정리</button><label class="muted" style="display:flex;gap:4px;align-items:center"><input type="checkbox" ${S.showAll?'checked':''} onchange="S.showAll=this.checked;render()">모두 보기</label><span style="margin-left:auto" class="faint">⚙︎</span></footer></div>`;
+  h+=`</div><footer>${opts.hero?'':`<button class="btn" onclick="sweep(allKeepNewestTargets(),'모든 중복: 최근 것만 남기기')">중복 정리</button>`}<label class="muted" style="display:flex;gap:4px;align-items:center"><input type="checkbox" ${S.showAll?'checked':''} onchange="S.showAll=this.checked;render()">모두 보기</label><span style="margin-left:auto" class="faint">⚙︎</span></footer></div>`;
   return h;
 }
 function rowA(l){
@@ -335,7 +349,7 @@ function VariantB(){
   const rows=rowsB(); const sel=[...S.selected].map(pid=>S.leftovers.find(l=>l.pid===pid)).filter(Boolean);
   const cnt=(f)=>S.hosts.filter(h=>h.online).reduce((a,h)=>a+f(h.id),0);
   const th=(k,t,cls='')=>`<th class="${cls}" onclick="B.sort='${k}';render()">${t}${B.sort===k?' ▾':''}</th>`;
-  let h=`<div class="panel B"><div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><b>Leftlit</b>
+  let h=`<div class="panel B"><div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><b>Leftlit</b><button class="btn ghost" title="메뉴바로" onclick="setV('D')">⤡ 메뉴바로</button>
     <div class="seg">${[['all','전체'],['p','Preset'],['l','남은 서버'],['d','중복만']].map(([k,t])=>`<button class="${B.kind===k?'on':''}" onclick="B.kind='${k}';render()">${t}</button>`).join('')}</div>
     <input class="search" placeholder="포트, 폴더, 명령 검색" value="${B.q}" oninput="B.q=this.value;render();const i=document.querySelector('.B .search');i.focus();i.setSelectionRange(i.value.length,i.value.length)"></div>
     <div class="body"><aside><div class="h">HOST</div>
@@ -395,9 +409,9 @@ function VariantC(){
   return h;
 }
 
-const VARIANTS={A:['Popover: Host별 목록',VariantA,''],B:['Window: 전체 표',VariantB,'center'],C:['Popover: 프로젝트·낭비 우선',VariantC,'']};
+const VARIANTS={D:['추천: A+C 팝오버 (⤢로 B 창)',VariantD,''],A:['Popover: Host별 목록',VariantA,''],B:['Window: 전체 표',VariantB,'center'],C:['Popover: 프로젝트·낭비 우선',VariantC,'']};
 const KEYS=Object.keys(VARIANTS);
-const getV=()=>{const v=new URLSearchParams(location.search).get('variant');return KEYS.includes(v)?v:'A';};
+const getV=()=>{const v=new URLSearchParams(location.search).get('variant');return KEYS.includes(v)?v:'D';};
 function setV(v){const u=new URL(location.href);u.searchParams.set('variant',v);history.replaceState(null,'',u);render();}
 function render(){
   const v=getV(),[label,fn,cls]=VARIANTS[v];
