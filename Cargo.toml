@@ -14,11 +14,13 @@ authors = ["Magic Cave <hello@magic-cave.com>"]
 [workspace.dependencies]
 leftlit-core = { path = "crates/core" }
 clap = { version = "=4.6.10", features = ["derive"] }
+listeners = "=0.6.1"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.157"
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system", "user"] }
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
-tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 ts-rs = "=12.0.1"
 
 [workspace.lints.clippy]

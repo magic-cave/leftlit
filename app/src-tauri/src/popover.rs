@@ -7,6 +7,7 @@ use std::error::Error;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::host::LocalHost;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, PhysicalPosition, Rect, WebviewWindow};
 use tauri_nspanel::{
@@ -106,12 +107,14 @@ fn toggle(app: &AppHandle, icon: Rect) {
         eprintln!("leftlit: placing the popover failed: {error}");
     }
     panel.show_and_make_key();
+    app.state::<LocalHost>().set_popover_open(true);
 }
 
 fn hide(app: &AppHandle) {
     if let Ok(panel) = app.get_webview_panel(POPOVER_LABEL) {
         panel.hide();
     }
+    app.state::<LocalHost>().set_popover_open(false);
     if let Ok(mut hidden_at) = app.state::<LastHidden>().0.lock() {
         *hidden_at = Some(Instant::now());
     }
@@ -137,4 +140,17 @@ fn place_under_icon(app: &AppHandle, icon: Rect) -> tauri::Result<()> {
         None => centered_x,
     };
     window.set_position(PhysicalPosition::new(x, y))
+}
+
+/// Shows how many servers are running next to the menu bar icon; nothing when none or unknown.
+pub fn show_server_count(app: &AppHandle, count: Option<u32>) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    let title = count
+        .filter(|count| *count > 0)
+        .map(|count| count.to_string());
+    if let Err(error) = tray.set_title(title) {
+        eprintln!("leftlit: updating the menu bar count failed: {error}");
+    }
 }

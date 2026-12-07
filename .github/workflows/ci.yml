@@ -25,7 +25,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - name: Generated UI types match the core protocol
-        run: git diff --exit-code -- app/src/protocol
+        run: test -z "$(git status --porcelain -- app/src/protocol)" || { git status --porcelain -- app/src/protocol; exit 1; }
 
   app:
     name: Menu bar app (macOS)
@@ -51,3 +51,5 @@ jobs:
       - run: pnpm stage-agent debug
       - run: cargo clippy -p leftlit-app --all-targets -- -D warnings
       - run: cargo test -p leftlit-app
+      - name: Generated UI types match the app's Host view
+        run: test -z "$(git status --porcelain -- src/host)" || { git status --porcelain -- src/host; exit 1; }

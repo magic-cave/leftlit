@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { AgentHello } from './protocol/AgentHello';
+import type { HostView } from './host/HostView';
 
-export const fetchAgentHello = () => invoke<AgentHello>('agent_hello');
+export const fetchHostView = () => invoke<HostView>('host_view');
+export const refreshHost = () => invoke<void>('refresh_host');
+export const openPort = (port: number) => invoke<void>('open_port', { port });
 export const fetchSystemLocale = () => invoke<string>('system_locale');
 export const quitApp = () => invoke<void>('quit_app');

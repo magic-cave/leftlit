@@ -1,0 +1,46 @@
+//! What an Agent reads from its Host before classifying it. The Agent fills these in;
+//! core never calls the operating system.
+
+use std::error::Error;
+
+/// One TCP socket in the LISTEN state and the process that owns it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListenerSocket {
+    pub pid: u32,
+    pub port: u16,
+}
+
+pub type ListenerSourceError = Box<dyn Error + Send + Sync>;
+
+/// Lists the Host's TCP listeners. Kept behind this seam because the listener library
+/// has a single maintainer; Linux also has a `/proc` implementation to fall back on.
+pub trait ListenerSource: Send {
+    fn list_listeners(&self) -> Result<Vec<ListenerSocket>, ListenerSourceError>;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcessSample {
+    pub pid: u32,
+    pub parent_pid: Option<u32>,
+    /// `None` when the Agent may not read the owner.
+    pub uid: Option<u32>,
+    /// Resident set size of this process alone.
+    pub memory_bytes: u64,
+    pub cpu_percent: f32,
+    /// Seconds since the Unix epoch.
+    pub started_at: u64,
+    /// `None` when the Agent may not read it, as for other users' processes.
+    pub cwd: Option<String>,
+    pub command_line: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HostSample {
+    pub sampled_at_ms: u64,
+    pub home: String,
+    pub current_uid: u32,
+    pub sockets: Vec<ListenerSocket>,
+    /// Every process on the Host, so children can be found for memory totals.
+    pub processes: Vec<ProcessSample>,
+}

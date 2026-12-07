@@ -4,13 +4,14 @@ use std::time::{Duration, Instant};
 
 use leftlit_core::protocol::{
     AgentHello, AgentMessage, ClientHello, ClientMessage, PROTOCOL_VERSION, ProtocolError, Reply,
-    Request, decode_line, encode_line,
+    Request, Snapshot, decode_line, encode_line,
 };
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{
+    AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadHalf, WriteHalf,
+};
 use tokio::net::UnixStream;
 
 const CONNECT_RETRY_INTERVAL: Duration = Duration::from_millis(100);
-const HELLO_REQUEST_ID: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentClientError {
@@ -24,6 +25,11 @@ pub enum AgentClientError {
     Decode(#[from] serde_json::Error),
     #[error("the Agent rejected the request: {0:?}")]
     Rejected(ProtocolError),
+    #[error("the Agent answered request {expected} with {actual:?}")]
+    UnexpectedReply {
+        expected: u32,
+        actual: Box<AgentMessage>,
+    },
     #[error("the Agent did not answer within {0:?}")]
     Timeout(Duration),
 }
@@ -48,71 +54,158 @@ pub async fn connect_local(
     }
 }
 
-/// Works over any byte stream, so a local socket and an SSH bridge share this code.
-pub async fn greet<S>(stream: S) -> Result<AgentHello, AgentClientError>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let (reader, mut writer) = tokio::io::split(stream);
-    let request = ClientMessage {
-        id: HELLO_REQUEST_ID,
-        request: Request::Hello(ClientHello {
-            client_version: env!("CARGO_PKG_VERSION").to_string(),
-            protocol_version: PROTOCOL_VERSION,
-        }),
-    };
-    writer.write_all(encode_line(&request)?.as_bytes()).await?;
+/// One greeted connection to an Agent. Works over any byte stream, so a local socket and an
+/// SSH bridge share this code.
+pub struct AgentSession<S> {
+    reader: BufReader<ReadHalf<S>>,
+    writer: WriteHalf<S>,
+    next_id: u32,
+    hello: AgentHello,
+}
 
-    let mut line = String::new();
-    if BufReader::new(reader).read_line(&mut line).await? == 0 {
-        return Err(AgentClientError::Closed);
+impl<S: AsyncRead + AsyncWrite + Unpin> AgentSession<S> {
+    pub async fn open(stream: S) -> Result<Self, AgentClientError> {
+        let (reader, writer) = tokio::io::split(stream);
+        let mut session = Self {
+            reader: BufReader::new(reader),
+            writer,
+            next_id: 1,
+            hello: AgentHello {
+                agent_version: String::new(),
+                protocol_version: 0,
+                os: String::new(),
+                arch: String::new(),
+            },
+        };
+        let reply = session
+            .request(Request::Hello(ClientHello {
+                client_version: env!("CARGO_PKG_VERSION").to_string(),
+                protocol_version: PROTOCOL_VERSION,
+            }))
+            .await?;
+        match reply {
+            Reply::Hello(hello) => {
+                session.hello = hello;
+                Ok(session)
+            }
+            other => Err(unexpected(0, other)),
+        }
     }
-    match decode_line::<AgentMessage>(&line)?.reply {
-        Reply::Hello(hello) => Ok(hello),
-        Reply::Error(error) => Err(AgentClientError::Rejected(error)),
+
+    pub fn hello(&self) -> &AgentHello {
+        &self.hello
+    }
+
+    pub async fn snapshot(&mut self) -> Result<Snapshot, AgentClientError> {
+        match self.request(Request::Snapshot).await? {
+            Reply::Snapshot(snapshot) => Ok(snapshot),
+            other => Err(unexpected(0, other)),
+        }
+    }
+
+    async fn request(&mut self, request: Request) -> Result<Reply, AgentClientError> {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let line = encode_line(&ClientMessage { id, request })?;
+        self.writer.write_all(line.as_bytes()).await?;
+
+        let mut reply_line = String::new();
+        if self.reader.read_line(&mut reply_line).await? == 0 {
+            return Err(AgentClientError::Closed);
+        }
+        let message = decode_line::<AgentMessage>(&reply_line)?;
+        match message {
+            AgentMessage {
+                reply: Reply::Error(error),
+                ..
+            } => Err(AgentClientError::Rejected(error)),
+            AgentMessage {
+                id: reply_id,
+                reply,
+            } if reply_id == id => Ok(reply),
+            actual => Err(AgentClientError::UnexpectedReply {
+                expected: id,
+                actual: Box::new(actual),
+            }),
+        }
+    }
+}
+
+fn unexpected(expected: u32, reply: Reply) -> AgentClientError {
+    AgentClientError::UnexpectedReply {
+        expected,
+        actual: Box::new(AgentMessage {
+            id: expected,
+            reply,
+        }),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use leftlit_core::protocol::ProtocolErrorCode;
+    use leftlit_core::protocol::{MemorySummary, ProtocolErrorCode};
 
-    async fn greet_against(agent_line: &str) -> Result<AgentHello, AgentClientError> {
-        let (client, agent) = tokio::io::duplex(1024);
-        let agent_line = agent_line.to_string();
-        let agent_task = tokio::spawn(async move {
-            let (reader, mut writer) = tokio::io::split(agent);
-            let mut request = String::new();
-            BufReader::new(reader)
-                .read_line(&mut request)
-                .await
-                .unwrap();
-            writer.write_all(agent_line.as_bytes()).await.unwrap();
-            request
-        });
-
-        let result = greet(client).await;
-        let request = agent_task.await.unwrap();
-        assert!(request.contains("\"method\":\"hello\""));
-        result
-    }
-
-    #[tokio::test]
-    async fn returns_the_agent_hello() {
-        let hello = AgentHello {
+    fn hello() -> AgentHello {
+        AgentHello {
             agent_version: "9.9.9".into(),
             protocol_version: PROTOCOL_VERSION,
             os: "linux".into(),
             arch: "x86_64".into(),
-        };
-        let line = encode_line(&AgentMessage {
-            id: 1,
-            reply: Reply::Hello(hello.clone()),
-        })
-        .unwrap();
+        }
+    }
 
-        assert_eq!(greet_against(&line).await.unwrap(), hello);
+    fn empty_snapshot() -> Snapshot {
+        Snapshot {
+            sampled_at_ms: 1,
+            home: "/home/me".into(),
+            sampling_error: None,
+            servers: Vec::new(),
+            duplicate_groups: Vec::new(),
+            summary: MemorySummary {
+                server_count: 0,
+                preset_bytes: 0,
+                leftover_bytes: 0,
+                duplicate_bytes: 0,
+            },
+        }
+    }
+
+    /// A fake Agent that answers each request line with the next scripted reply, echoing its id.
+    fn fake_agent(replies: Vec<Reply>) -> tokio::io::DuplexStream {
+        let (client, agent) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move {
+            let (reader, mut writer) = tokio::io::split(agent);
+            let mut lines = BufReader::new(reader).lines();
+            for reply in replies {
+                let Ok(Some(line)) = lines.next_line().await else {
+                    return;
+                };
+                let request: ClientMessage = decode_line(&line).unwrap();
+                let answer = encode_line(&AgentMessage {
+                    id: request.id,
+                    reply,
+                })
+                .unwrap();
+                writer.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        client
+    }
+
+    #[tokio::test]
+    async fn greets_then_reads_snapshots_on_the_same_connection() {
+        let stream = fake_agent(vec![
+            Reply::Hello(hello()),
+            Reply::Snapshot(empty_snapshot()),
+            Reply::Snapshot(empty_snapshot()),
+        ]);
+
+        let mut session = AgentSession::open(stream).await.unwrap();
+
+        assert_eq!(session.hello(), &hello());
+        assert_eq!(session.snapshot().await.unwrap(), empty_snapshot());
+        assert_eq!(session.snapshot().await.unwrap(), empty_snapshot());
     }
 
     #[tokio::test]
@@ -121,15 +214,23 @@ mod tests {
             code: ProtocolErrorCode::InvalidMessage,
             message: "bad".into(),
         };
-        let line = encode_line(&AgentMessage {
-            id: 1,
-            reply: Reply::Error(error.clone()),
-        })
-        .unwrap();
+        let stream = fake_agent(vec![Reply::Error(error.clone())]);
 
-        let result = greet_against(&line).await;
+        let result = AgentSession::open(stream).await;
 
         assert!(matches!(result, Err(AgentClientError::Rejected(rejected)) if rejected == error));
+    }
+
+    #[tokio::test]
+    async fn rejects_a_reply_of_the_wrong_kind() {
+        let stream = fake_agent(vec![Reply::Snapshot(empty_snapshot())]);
+
+        let result = AgentSession::open(stream).await;
+
+        assert!(matches!(
+            result,
+            Err(AgentClientError::UnexpectedReply { .. })
+        ));
     }
 
     #[tokio::test]
@@ -137,6 +238,6 @@ mod tests {
         let (client, agent) = tokio::io::duplex(1024);
         drop(agent);
 
-        assert!(greet(client).await.is_err());
+        assert!(AgentSession::open(client).await.is_err());
     }
 }

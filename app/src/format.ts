@@ -1,0 +1,33 @@
+import type { Locale, Translate } from './i18n';
+
+const SECONDS_PER_MINUTE = 60;
+const SECONDS_PER_HOUR = 3600;
+const SECONDS_PER_DAY = 86400;
+const BYTES_PER_MEGABYTE = 1024 * 1024;
+const MEGABYTES_PER_GIGABYTE = 1024;
+
+export const formatBytes = (locale: Locale, bytes: number): string => {
+  const megabytes = bytes / BYTES_PER_MEGABYTE;
+  const [value, unit] = megabytes >= MEGABYTES_PER_GIGABYTE ? [megabytes / MEGABYTES_PER_GIGABYTE, 'gigabyte'] : [megabytes, 'megabyte'];
+  return new Intl.NumberFormat(locale, {
+    style: 'unit',
+    unit,
+    maximumFractionDigits: value < 10 ? 1 : 0,
+  }).format(value);
+};
+
+export const formatUptime = (t: Translate, seconds: number): string => {
+  const days = Math.floor(seconds / SECONDS_PER_DAY);
+  const hours = Math.floor((seconds % SECONDS_PER_DAY) / SECONDS_PER_HOUR);
+  const minutes = Math.floor((seconds % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE);
+  if (days > 0) return t('uptimeDays', { days, hours });
+  if (hours > 0) return t('uptimeHours', { hours, minutes });
+  if (minutes > 0) return t('uptimeMinutes', { minutes });
+  return t('uptimeUnderMinute');
+};
+
+/** `/Users/me/dev/web` → `~/dev/web`, so the project reads at a glance. */
+export const shortenPath = (path: string, home: string): string =>
+  home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path;
+
+export const folderName = (path: string): string => path.split('/').filter(Boolean).pop() ?? path;

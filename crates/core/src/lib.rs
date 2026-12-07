@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod classify;
+pub mod observation;
 pub mod paths;
 pub mod protocol;

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod bridge;
+mod observe;
 mod server;
 
 use std::path::PathBuf;
@@ -30,6 +31,7 @@ enum Command {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let home = std::env::var("HOME").unwrap_or_default();
     let state_dir = match cli.state_dir.map_or_else(home_state_dir, Ok) {
         Ok(dir) => dir,
         Err(message) => {
@@ -40,7 +42,7 @@ fn main() -> ExitCode {
     let socket = paths::socket_path(&state_dir);
 
     let result = match cli.command.unwrap_or(Command::Serve) {
-        Command::Serve => server::run(&state_dir, &socket).map_err(|error| error.to_string()),
+        Command::Serve => server::run(&state_dir, &socket, home).map_err(|error| error.to_string()),
         Command::Bridge => bridge::run(&socket).map_err(|error| error.to_string()),
     };
     match result {

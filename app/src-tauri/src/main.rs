@@ -2,27 +2,22 @@
 
 mod agent_client;
 mod commands;
+mod host;
 mod launch_agent;
 mod popover;
-
-use std::path::PathBuf;
 
 use leftlit_core::paths;
 use tauri::Manager;
 
-/// Where this Mac's Agent lives and whether registering it as a LaunchAgent worked.
-pub struct LocalAgent {
-    pub socket: PathBuf,
-    pub registration: Result<(), String>,
-    /// Goal: one hello at a time, so concurrent calls never restart the Agent twice.
-    pub hello_lock: tokio::sync::Mutex<()>,
-}
+use crate::host::LocalHost;
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_nspanel::init())
         .invoke_handler(tauri::generate_handler![
-            commands::agent_hello,
+            commands::host_view,
+            commands::refresh_host,
+            commands::open_port,
             commands::system_locale,
             commands::quit_app,
         ])
@@ -36,12 +31,9 @@ fn main() {
                     eprintln!("leftlit: registering the Agent failed: {error}");
                     error.to_string()
                 });
-            app.manage(LocalAgent {
-                socket: paths::socket_path(&state_dir),
-                registration,
-                hello_lock: tokio::sync::Mutex::new(()),
-            });
+            app.manage(LocalHost::new(paths::socket_path(&state_dir), registration));
             popover::install(app.handle())?;
+            host::start_polling(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())
