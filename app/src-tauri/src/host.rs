@@ -2,13 +2,15 @@
 //! table window is open and every 10 seconds otherwise, updates the menu bar count, and tells
 //! the UI.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use leftlit_core::protocol::{
-    AgentHello, PROTOCOL_VERSION, ProtocolErrorCode, Reply, Request, Snapshot,
+    AgentHello, LogLines, LogTailRequest, PROTOCOL_VERSION, ProtocolErrorCode, Reply, Request,
+    Snapshot,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -45,6 +47,18 @@ pub enum HostView {
     },
     /// `detail` is technical; the UI shows its own translated message above it.
     Unreachable {
+        detail: String,
+    },
+}
+
+/// What a log window receives while it follows a Preset's log.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
+#[ts(export, export_to = "../host/")]
+pub enum LogEvent {
+    Lines(LogLines),
+    /// The stream stopped (the Agent restarted or the connection broke); `detail` is technical.
+    Ended {
         detail: String,
     },
 }
@@ -87,7 +101,8 @@ pub struct LocalHost {
     registration: Result<(), String>,
     view: Mutex<HostView>,
     is_popover_open: AtomicBool,
-    is_table_open: AtomicBool,
+    /// Labels of the app's other open windows (table, settings, log).
+    open_windows: Mutex<BTreeSet<String>>,
     wake: Notify,
 }
 
@@ -98,7 +113,7 @@ impl LocalHost {
             registration,
             view: Mutex::new(HostView::Connecting),
             is_popover_open: AtomicBool::new(false),
-            is_table_open: AtomicBool::new(false),
+            open_windows: Mutex::new(BTreeSet::new()),
             wake: Notify::new(),
         }
     }
@@ -118,16 +133,25 @@ impl LocalHost {
         }
     }
 
-    /// The table window refreshes as often as the open popover.
-    pub fn set_table_open(&self, is_open: bool) {
-        self.is_table_open.store(is_open, Ordering::Relaxed);
+    /// Any other open window refreshes as often as the open popover.
+    pub fn set_window_open(&self, label: &str, is_open: bool) {
+        let Ok(mut open_windows) = self.open_windows.lock() else {
+            return;
+        };
         if is_open {
+            open_windows.insert(label.to_string());
             self.wake.notify_one();
+        } else {
+            open_windows.remove(label);
         }
     }
 
     fn is_viewed(&self) -> bool {
-        self.is_popover_open.load(Ordering::Relaxed) || self.is_table_open.load(Ordering::Relaxed)
+        self.is_popover_open.load(Ordering::Relaxed)
+            || self
+                .open_windows
+                .lock()
+                .is_ok_and(|open_windows| !open_windows.is_empty())
     }
 
     pub fn refresh_now(&self) {
@@ -151,6 +175,53 @@ impl LocalHost {
         };
         self.refresh_now();
         result.map_err(RequestFailure::from)
+    }
+}
+
+/// A connection that carries one Preset's log, and the request id its batches come under.
+pub struct LogStream {
+    session: AgentSession<UnixStream>,
+    id: u32,
+}
+
+impl LogStream {
+    /// The next batch; an error ends the stream.
+    pub async fn next(&mut self) -> Result<LogLines, AgentClientError> {
+        match self.session.read_reply(self.id).await? {
+            Reply::LogLines(lines) => Ok(lines),
+            other => Err(unexpected_reply(self.id, other)),
+        }
+    }
+}
+
+impl LocalHost {
+    /// Opens a connection of its own for the log, so polling and changes go on beside it.
+    pub async fn open_log(
+        &self,
+        name: String,
+        lines: u32,
+    ) -> Result<(LogStream, LogLines), RequestFailure> {
+        if let Err(detail) = &self.registration {
+            return Err(RequestFailure {
+                code: None,
+                detail: detail.clone(),
+            });
+        }
+        let mut session = open_session(&self.socket).await?;
+        let (id, first) =
+            with_timeout(session.start_stream(Request::LogTail(LogTailRequest { name, lines })))
+                .await?;
+        match first {
+            Reply::LogLines(first) => Ok((LogStream { session, id }, first)),
+            other => Err(RequestFailure::unexpected(&other)),
+        }
+    }
+}
+
+fn unexpected_reply(id: u32, reply: Reply) -> AgentClientError {
+    AgentClientError::UnexpectedReply {
+        expected: id,
+        actual: Box::new(leftlit_core::protocol::AgentMessage { id, reply }),
     }
 }
 

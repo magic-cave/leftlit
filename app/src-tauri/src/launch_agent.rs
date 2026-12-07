@@ -82,12 +82,14 @@ fn create_state_dir(state_dir: &Path) -> Result<(), LaunchAgentError> {
 }
 
 fn plist_path(home: &Path) -> PathBuf {
-    home.join("Library")
-        .join("LaunchAgents")
-        .join(format!("{LABEL}.plist"))
+    launch_agents_dir(home).join(format!("{LABEL}.plist"))
 }
 
-fn write_plist(path: &Path, content: &str) -> Result<(), LaunchAgentError> {
+pub fn launch_agents_dir(home: &Path) -> PathBuf {
+    home.join("Library").join("LaunchAgents")
+}
+
+pub fn write_plist(path: &Path, content: &str) -> Result<(), LaunchAgentError> {
     let to_error = |source| LaunchAgentError::Write {
         path: path.to_path_buf(),
         source,
@@ -125,7 +127,7 @@ fn render_plist(agent_binary: &Path, log_path: &Path) -> String {
     )
 }
 
-fn escape_xml(text: &str) -> String {
+pub fn escape_xml(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

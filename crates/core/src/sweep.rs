@@ -226,6 +226,7 @@ mod tests {
                     ports: Vec::new(),
                     env: Default::default(),
                 },
+                is_defined: true,
                 run: Some(PresetRun {
                     leader_pid: 40,
                     started_at: 1_040,

@@ -9,7 +9,7 @@ A macOS menu bar app for the dev servers you left running — on this Mac and on
 Port tools such as LeftOpen, strayport, Portreaper, PortKiller and Port Pilot show what listens on the Mac in front of you and let you kill it. Leftlit v1 is built for a different day (most of this list is still in progress):
 
 - **Every machine, one menu.** Add a remote host by its SSH alias (for example a headless Linux box) and its servers appear next to this Mac's. Leftlit installs and upgrades its Agent there for you.
-- **Start servers, not just stop them.** Define Presets (command, folder, expected ports, environment) and switch them on and off. They keep running when the app quits.
+- **Start servers, not just stop them.** Define Presets (command, folder, expected ports, environment) in the app or by hand in `~/.config/leftlit/presets.toml`, switch them on and off, and follow their logs live. They keep running when the app quits.
 - **See what is wasted.** Servers started from the same folder are grouped as duplicates, with memory counted for each server and its child processes, so a Vite pushed to 5174 and forgotten stands out. Clean them up one by one or in one confirmed sweep.
 - **Light and dark.** The popover follows the system appearance and language (English, Korean).
 
@@ -36,6 +36,8 @@ On first launch the app registers its bundled Agent as the LaunchAgent `com.magi
 launchctl bootout gui/$(id -u)/com.magiccave.leftlit.agent
 rm ~/Library/LaunchAgents/com.magiccave.leftlit.agent.plist
 ```
+
+"Open Leftlit at login" in Settings writes `~/Library/LaunchAgents/com.magiccave.leftlit.app.plist`; turning it off removes the file.
 
 The Linux Agent alone builds with `cargo build -p leftlit-agent --release`.
 

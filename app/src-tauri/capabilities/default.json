@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for the menu bar popover and the table window",
-  "windows": ["popover", "table"],
+  "description": "Permissions for the menu bar popover and the app's other windows",
+  "windows": ["popover", "table", "settings", "log"],
   "permissions": ["core:default"]
 }

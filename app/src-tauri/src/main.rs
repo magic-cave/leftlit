@@ -4,13 +4,16 @@ mod agent_client;
 mod commands;
 mod host;
 mod launch_agent;
+mod log_follow;
+mod login_item;
 mod popover;
-mod table_window;
+mod windows;
 
 use leftlit_core::paths;
 use tauri::Manager;
 
 use crate::host::LocalHost;
+use crate::log_follow::LogFollows;
 
 fn main() {
     tauri::Builder::default()
@@ -22,9 +25,17 @@ fn main() {
             commands::start_preset,
             commands::restart_preset,
             commands::stop_preset,
+            commands::save_preset,
+            commands::delete_preset,
+            commands::follow_log,
+            commands::unfollow_log,
             commands::plan_sweep,
             commands::sweep,
             commands::open_table_window,
+            commands::open_settings_window,
+            commands::open_log_window,
+            commands::login_item_enabled,
+            commands::set_login_item_enabled,
             commands::back_to_popover,
             commands::open_port,
             commands::system_locale,
@@ -41,6 +52,7 @@ fn main() {
                     error.to_string()
                 });
             app.manage(LocalHost::new(paths::socket_path(&state_dir), registration));
+            app.manage(LogFollows::default());
             popover::install(app.handle())?;
             host::start_polling(app.handle().clone());
             Ok(())

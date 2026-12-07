@@ -10,11 +10,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use leftlit_core::paths;
+use leftlit_core::preset::{PresetDefinition, parse_presets};
 use leftlit_core::protocol::{
-    AgentHello, AgentMessage, ClientHello, ClientMessage, PROTOCOL_VERSION, PresetName,
-    PresetStartRequest, PresetStartResult, PresetState, PresetStopped, PresetView,
-    ProtocolErrorCode, Reply, Request, Server, ServerRole, Snapshot, StopOutcome, StopRequest,
-    Stopped, SweepRequest, SweepSelection, decode_line, encode_line,
+    AgentHello, AgentMessage, ClientHello, ClientMessage, LogLines, LogTailRequest,
+    PROTOCOL_VERSION, PresetName, PresetPutRequest, PresetStartRequest, PresetStartResult,
+    PresetState, PresetStopped, PresetView, ProtocolErrorCode, Reply, Request, Server, ServerRole,
+    Snapshot, StopOutcome, StopRequest, Stopped, SweepRequest, SweepSelection, decode_line,
+    encode_line,
 };
 use rustix::process::{Pid as GroupId, Signal, kill_process_group, test_kill_process_group};
 use tempfile::TempDir;
@@ -592,7 +594,7 @@ fn preset_view(snapshot: &Snapshot, name: &str) -> PresetView {
     snapshot
         .presets
         .iter()
-        .find(|preset| preset.name == name)
+        .find(|preset| preset.definition.name == name)
         .cloned()
         .unwrap_or_else(|| panic!("no Preset {name}: {:?}", snapshot.presets))
 }
@@ -602,7 +604,7 @@ fn wait_for_preset_state(stream: &mut UnixStream, name: &str, state: PresetState
         snapshot
             .presets
             .iter()
-            .any(|preset| preset.name == name && preset.state == state)
+            .any(|preset| preset.definition.name == name && preset.state == state)
     });
     preset_view(&snapshot, name)
 }
@@ -787,7 +789,7 @@ env = {{ {LISTEN_HELPER_ENV} = "1", {LISTEN_PORT_ENV} = "{port}" }}
             request_snapshot(&mut stream)
                 .presets
                 .iter()
-                .all(|preset| preset.name != "demo")
+                .all(|preset| preset.definition.name != "demo")
         );
     }
 
@@ -927,5 +929,310 @@ mod sweep {
 
         assert!(matches!(planned, Reply::SweepPlanned(ref plan) if plan.targets.len() == 2));
         assert!(helpers.iter_mut().all(ChildListener::is_running));
+    }
+}
+
+fn put_preset(
+    stream: &mut UnixStream,
+    original_name: Option<&str>,
+    definition: &PresetDefinition,
+) -> Reply {
+    send(
+        stream,
+        Request::PresetPut(PresetPutRequest {
+            original_name: original_name.map(str::to_string),
+            definition: definition.clone(),
+        }),
+    )
+}
+
+fn definition_in(name: &str, cwd: &Path) -> PresetDefinition {
+    PresetDefinition {
+        name: name.into(),
+        command: "exec sleep 300".into(),
+        cwd: cwd.display().to_string(),
+        ports: vec![7004],
+        env: [("NODE_ENV".to_string(), "development".to_string())].into(),
+    }
+}
+
+fn presets_on_disk(dirs: &AgentDirs) -> Vec<PresetDefinition> {
+    let text = std::fs::read_to_string(paths::presets_path(dirs.config.path())).unwrap();
+    parse_presets(&text).unwrap()
+}
+
+mod preset_edit {
+    use super::*;
+
+    #[test]
+    fn a_saved_preset_lands_in_the_file_and_the_next_snapshot() {
+        let dirs = AgentDirs::new();
+        let agent = RunningAgent::start_in(Arc::clone(&dirs));
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        let definition = definition_in("web", dirs.config.path());
+
+        let saved = put_preset(&mut stream, None, &definition);
+        let snapshot = request_snapshot(&mut stream);
+
+        assert_eq!(saved, Reply::PresetSaved(PresetName { name: "web".into() }));
+        assert_eq!(presets_on_disk(&dirs), vec![definition.clone()]);
+        let view = preset_view(&snapshot, "web");
+        assert_eq!(view.definition, definition);
+        assert!(view.is_defined);
+    }
+
+    #[test]
+    fn renaming_replaces_the_preset_in_place() {
+        let dirs = AgentDirs::new();
+        let agent = RunningAgent::start_in(Arc::clone(&dirs));
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        put_preset(&mut stream, None, &definition_in("web", dirs.config.path()));
+        put_preset(&mut stream, None, &definition_in("api", dirs.config.path()));
+
+        put_preset(
+            &mut stream,
+            Some("web"),
+            &definition_in("site", dirs.config.path()),
+        );
+
+        let names: Vec<_> = presets_on_disk(&dirs)
+            .into_iter()
+            .map(|preset| preset.name)
+            .collect();
+        assert_eq!(names, ["site", "api"]);
+    }
+
+    #[test]
+    fn refuses_a_missing_folder_a_taken_name_and_an_empty_command() {
+        let dirs = AgentDirs::new();
+        let agent = RunningAgent::start_in(Arc::clone(&dirs));
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        put_preset(&mut stream, None, &definition_in("web", dirs.config.path()));
+        let mut empty_command = definition_in("api", dirs.config.path());
+        empty_command.command = "  ".into();
+
+        let missing_folder = put_preset(
+            &mut stream,
+            None,
+            &definition_in("api", Path::new("/no/such/folder")),
+        );
+        let taken = put_preset(&mut stream, None, &definition_in("web", dirs.config.path()));
+        let empty = put_preset(&mut stream, None, &empty_command);
+
+        assert_refused(&missing_folder, ProtocolErrorCode::PresetFolderMissing);
+        assert_refused(&taken, ProtocolErrorCode::PresetNameTaken);
+        assert_refused(&empty, ProtocolErrorCode::PresetCommandEmpty);
+        assert_eq!(presets_on_disk(&dirs).len(), 1);
+    }
+
+    #[test]
+    fn leaves_a_broken_file_untouched() {
+        let dirs = AgentDirs::new();
+        dirs.write_presets("[[preset]\n");
+        let agent = RunningAgent::start_in(Arc::clone(&dirs));
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+
+        let reply = put_preset(&mut stream, None, &definition_in("web", dirs.config.path()));
+
+        assert_refused(&reply, ProtocolErrorCode::PresetConfigUneditable);
+        assert_eq!(
+            std::fs::read_to_string(paths::presets_path(dirs.config.path())).unwrap(),
+            "[[preset]\n"
+        );
+    }
+
+    #[test]
+    fn deleting_removes_it_from_the_file_and_the_snapshot() {
+        let dirs = AgentDirs::new();
+        let agent = RunningAgent::start_in(Arc::clone(&dirs));
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        put_preset(&mut stream, None, &definition_in("web", dirs.config.path()));
+        let delete = || Request::PresetDelete(PresetName { name: "web".into() });
+
+        let deleted = send(&mut stream, delete());
+        let missing = send(&mut stream, delete());
+
+        assert_eq!(
+            deleted,
+            Reply::PresetDeleted(PresetName { name: "web".into() })
+        );
+        assert_refused(&missing, ProtocolErrorCode::PresetNotFound);
+        assert!(presets_on_disk(&dirs).is_empty());
+        assert!(request_snapshot(&mut stream).presets.is_empty());
+    }
+
+    #[test]
+    fn a_hand_edit_shows_up_without_a_request() {
+        let dirs = AgentDirs::new();
+        let agent = RunningAgent::start_in(Arc::clone(&dirs));
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        request_snapshot(&mut stream);
+
+        dirs.write_presets(
+            "[[preset]]\nname = \"docs\"\ncommand = \"mkdocs serve\"\ncwd = \"/\"\n",
+        );
+        let snapshot = wait_for_snapshot(&mut stream, |snapshot| !snapshot.presets.is_empty());
+
+        assert_eq!(
+            preset_view(&snapshot, "docs").definition.command,
+            "mkdocs serve"
+        );
+    }
+}
+
+/// One connection that follows a log; each read waits at most [`SAMPLE_TIMEOUT`].
+struct LogStream {
+    reader: BufReader<UnixStream>,
+}
+
+const LOG_REQUEST_ID: u32 = 31;
+
+impl LogStream {
+    fn open(agent: &RunningAgent, name: &str, lines: u32) -> Self {
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        stream.set_read_timeout(Some(SAMPLE_TIMEOUT)).unwrap();
+        let line = encode_line(&ClientMessage {
+            id: LOG_REQUEST_ID,
+            request: Request::LogTail(LogTailRequest {
+                name: name.into(),
+                lines,
+            }),
+        })
+        .unwrap();
+        stream.write_all(line.as_bytes()).unwrap();
+        Self {
+            reader: BufReader::new(stream),
+        }
+    }
+
+    fn next_lines(&mut self) -> LogLines {
+        let mut line = String::new();
+        self.reader
+            .read_line(&mut line)
+            .expect("a log batch within the timeout");
+        let message: AgentMessage = decode_line(&line).unwrap();
+        assert_eq!(message.id, LOG_REQUEST_ID);
+        match message.reply {
+            Reply::LogLines(lines) => lines,
+            other => panic!("expected log lines, got {other:?}"),
+        }
+    }
+}
+
+/// Prints three lines, waits for a `go` file in its folder, prints a fourth, then idles.
+fn chatty_preset(cwd: &Path) -> String {
+    format!(
+        "[[preset]]\nname = \"chatty\"\ncommand = '''printf 'one\\ntwo\\nthree\\n'; while [ ! -e go ]; do sleep 0.05; done; echo four; exec sleep 300'''\ncwd = \"{}\"\n",
+        cwd.display()
+    )
+}
+
+fn wait_for_log(dirs: &AgentDirs, name: &str, text: &str) {
+    let path = dirs.state.path().join("logs").join(format!("{name}.log"));
+    let deadline = Instant::now() + SAMPLE_TIMEOUT;
+    while !std::fs::read_to_string(&path).is_ok_and(|log| log.contains(text)) {
+        assert!(Instant::now() < deadline, "{path:?} never held {text:?}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn restart_preset(stream: &mut UnixStream, name: &str) -> Reply {
+    send(
+        stream,
+        Request::PresetRestart(PresetStartRequest {
+            name: name.into(),
+            is_port_conflict_accepted: false,
+        }),
+    )
+}
+
+mod log_tail {
+    use super::*;
+
+    #[test]
+    fn sends_the_last_lines_then_new_ones_then_a_new_run() {
+        let work = tempfile::tempdir().unwrap();
+        let dirs = AgentDirs::new();
+        dirs.write_presets(&chatty_preset(work.path()));
+        let agent = RunningAgent::start_in(Arc::clone(&dirs));
+        let mut control = UnixStream::connect(agent.socket()).unwrap();
+        start_preset(&mut control, "chatty", false);
+        let first_run = GroupGuard::of(&wait_for_preset_state(
+            &mut control,
+            "chatty",
+            PresetState::Running,
+        ));
+        wait_for_log(&dirs, "chatty", "three\n");
+
+        let mut log = LogStream::open(&agent, "chatty", 2);
+        let last = log.next_lines();
+        std::fs::write(work.path().join("go"), "").unwrap();
+        let appended = log.next_lines();
+        std::fs::remove_file(work.path().join("go")).unwrap();
+        let restarted = restart_preset(&mut control, "chatty");
+        let new_run = log.next_lines();
+        let _second_run = GroupGuard::of(&wait_for_preset_state(
+            &mut control,
+            "chatty",
+            PresetState::Running,
+        ));
+
+        assert_eq!(
+            last,
+            LogLines {
+                lines: vec!["two".into(), "three".into()],
+                is_new_run: false,
+            }
+        );
+        assert_eq!(appended.lines, ["four"]);
+        assert!(
+            matches!(restarted, Reply::PresetStarted(_)),
+            "{restarted:?}"
+        );
+        assert!(new_run.is_new_run);
+        assert_eq!(new_run.lines[0], "one");
+        drop(first_run);
+    }
+
+    #[test]
+    fn a_preset_that_never_started_shows_its_first_lines_once_it_starts() {
+        let work = tempfile::tempdir().unwrap();
+        let dirs = AgentDirs::new();
+        dirs.write_presets(&chatty_preset(work.path()));
+        let agent = RunningAgent::start_in(Arc::clone(&dirs));
+        let mut control = UnixStream::connect(agent.socket()).unwrap();
+
+        let mut log = LogStream::open(&agent, "chatty", 100);
+        let first = log.next_lines();
+        start_preset(&mut control, "chatty", false);
+        let started = log.next_lines();
+        let _group = GroupGuard::of(&wait_for_preset_state(
+            &mut control,
+            "chatty",
+            PresetState::Running,
+        ));
+
+        assert!(first.lines.is_empty());
+        assert_eq!(started.lines[0], "one");
+    }
+
+    #[test]
+    fn refuses_an_unknown_preset_and_keeps_answering() {
+        let agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+
+        let refused = send(
+            &mut stream,
+            Request::LogTail(LogTailRequest {
+                name: "../../etc/passwd".into(),
+                lines: 10,
+            }),
+        );
+
+        assert_refused(&refused, ProtocolErrorCode::PresetNotFound);
+        assert!(matches!(
+            send(&mut stream, Request::Snapshot),
+            Reply::Snapshot(_)
+        ));
     }
 }

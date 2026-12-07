@@ -1829,6 +1829,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-nspanel",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "ts-rs",
@@ -1842,6 +1843,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "toml_edit",
  "ts-rs",
 ]
 
@@ -3706,6 +3708,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

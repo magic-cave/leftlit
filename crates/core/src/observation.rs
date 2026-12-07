@@ -56,6 +56,8 @@ pub struct HostSample {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PresetSample {
     pub definition: PresetDefinition,
+    /// False for a recorded run whose Preset is no longer in `presets.toml`.
+    pub is_defined: bool,
     /// The last start the Agent recorded; `None` when stopped or never started.
     pub run: Option<PresetRun>,
 }

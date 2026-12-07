@@ -22,6 +22,7 @@ sysinfo = { version = "=0.40.5", default-features = false, features = ["system",
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 toml = "=1.2.3"
+toml_edit = "=0.25.21"
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 ts-rs = "=12.0.1"
 

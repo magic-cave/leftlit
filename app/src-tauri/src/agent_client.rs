@@ -105,11 +105,29 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AgentSession<S> {
 
     /// Sends one request and returns its reply; an Agent error becomes [`AgentClientError::Rejected`].
     pub async fn request(&mut self, request: Request) -> Result<Reply, AgentClientError> {
+        let id = self.send(request).await?;
+        self.read_reply(id).await
+    }
+
+    /// Sends a request the Agent answers with a stream (`log_tail`) and returns its first reply;
+    /// read the rest with [`Self::read_reply`] and the returned id.
+    pub async fn start_stream(
+        &mut self,
+        request: Request,
+    ) -> Result<(u32, Reply), AgentClientError> {
+        let id = self.send(request).await?;
+        Ok((id, self.read_reply(id).await?))
+    }
+
+    async fn send(&mut self, request: Request) -> Result<u32, AgentClientError> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
         let line = encode_line(&ClientMessage { id, request })?;
         self.writer.write_all(line.as_bytes()).await?;
+        Ok(id)
+    }
 
+    pub async fn read_reply(&mut self, id: u32) -> Result<Reply, AgentClientError> {
         let mut reply_line = String::new();
         if self.reader.read_line(&mut reply_line).await? == 0 {
             return Err(AgentClientError::Closed);

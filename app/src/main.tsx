@@ -14,9 +14,27 @@ const readLocale = () =>
     return navigator.language;
   });
 
-// Constraint: matches TABLE_LABEL in src-tauri/src/table_window.rs.
-const TABLE_WINDOW_LABEL = 'table';
-const view: AppView = getCurrentWindow().label === TABLE_WINDOW_LABEL ? 'table' : 'popover';
+// Constraint: the window labels and the log window's `?preset=` match the windows src-tauri opens.
+const readView = (): AppView => {
+  switch (getCurrentWindow().label) {
+    case 'table':
+      return { kind: 'table' };
+    case 'settings':
+      return { kind: 'settings' };
+    case 'log':
+      return { kind: 'log', presetName: readLogPresetName() };
+    default:
+      return { kind: 'popover' };
+  }
+};
+
+const readLogPresetName = (): string => {
+  const presetName = new URLSearchParams(window.location.search).get('preset');
+  if (!presetName) throw new Error('The log window URL is missing ?preset=<name>');
+  return presetName;
+};
+
+const view = readView();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html is missing #root');

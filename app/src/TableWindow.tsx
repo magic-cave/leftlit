@@ -26,6 +26,7 @@ import { useLocale, useTranslate, type Translate } from './i18n';
 import type { MessageKey } from './i18n/en';
 import type { Server } from './protocol/Server';
 import type { Snapshot } from './protocol/Snapshot';
+import { PresetStateToken } from './PresetStateToken';
 import { useSweep } from './SweepDialog';
 import { useHostView } from './useHostView';
 
@@ -142,10 +143,12 @@ const HostColumn = ({ snapshot }: { snapshot: Snapshot }) => {
           <List header={t('presets')} density="compact">
             {snapshot.presets.map((preset) => (
               <Item
-                key={preset.name}
-                label={preset.name}
-                description={preset.ports.length > 0 ? preset.ports.map((port) => `:${port}`).join(' ') : shortenPath(preset.cwd, snapshot.home)}
-                endContent={<Token size="sm" color={preset.pid === null ? 'gray' : 'green'} label={t(preset.pid === null ? 'presetStateStopped' : 'presetStateRunning')} />}
+                key={preset.definition.name}
+                label={preset.definition.name}
+                description={
+                  preset.ports.length > 0 ? preset.ports.map((port) => `:${port}`).join(' ') : shortenPath(preset.definition.cwd, snapshot.home)
+                }
+                endContent={<PresetStateToken state={preset.state} />}
               />
             ))}
           </List>

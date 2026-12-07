@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod bridge;
+mod logs;
 mod observe;
 mod presets;
 mod server;

@@ -1,13 +1,16 @@
 use std::process::Command;
 
+use leftlit_core::preset::PresetDefinition;
 use leftlit_core::protocol::{
-    PresetName, PresetStartRequest, PresetStartResult, PresetStopped, Reply, Request, StopRequest,
-    Stopped, SweepPlan, SweepRequest, SweepResult, SweepSelection,
+    PresetName, PresetPutRequest, PresetStartRequest, PresetStartResult, PresetStopped, Reply,
+    Request, StopRequest, Stopped, SweepPlan, SweepRequest, SweepResult, SweepSelection,
 };
-use tauri::{AppHandle, State};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State, Window};
 
-use crate::host::{HostView, LocalHost, RequestFailure};
-use crate::{popover, table_window};
+use crate::host::{HostView, LocalHost, LogEvent, RequestFailure};
+use crate::log_follow::LogFollows;
+use crate::{login_item, popover, windows};
 
 const FALLBACK_LOCALE: &str = "en";
 
@@ -78,6 +81,63 @@ pub async fn stop_preset(
     }
 }
 
+/// `original_name` is the Preset being edited, which may be renamed; `None` adds one.
+#[tauri::command]
+pub async fn save_preset(
+    host: State<'_, LocalHost>,
+    original_name: Option<String>,
+    definition: PresetDefinition,
+) -> Result<(), RequestFailure> {
+    let request = PresetPutRequest {
+        original_name,
+        definition,
+    };
+    match host.change(Request::PresetPut(request)).await? {
+        Reply::PresetSaved(_) => Ok(()),
+        other => Err(RequestFailure::unexpected(&other)),
+    }
+}
+
+#[tauri::command]
+pub async fn delete_preset(host: State<'_, LocalHost>, name: String) -> Result<(), RequestFailure> {
+    match host
+        .change(Request::PresetDelete(PresetName { name }))
+        .await?
+    {
+        Reply::PresetDeleted(_) => Ok(()),
+        other => Err(RequestFailure::unexpected(&other)),
+    }
+}
+
+/// Sends the last `lines` lines, then each new batch, to `on_event` until the window closes,
+/// calls `unfollow_log`, or follows another log.
+#[tauri::command]
+pub async fn follow_log(
+    window: Window,
+    host: State<'_, LocalHost>,
+    follows: State<'_, LogFollows>,
+    name: String,
+    lines: u32,
+    on_event: Channel<LogEvent>,
+) -> Result<(), RequestFailure> {
+    let ticket = follows.begin(window.label());
+    let (stream, first) = host.open_log(name, lines).await?;
+    on_event
+        .send(LogEvent::Lines(first))
+        .map_err(|error| RequestFailure {
+            code: None,
+            detail: format!("cannot send the log to the window: {error}"),
+        })?;
+    // A stale follow (the window moved on to another Preset meanwhile) just closes its stream.
+    follows.start(window.label(), ticket, stream, on_event);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn unfollow_log(window: Window, follows: State<'_, LogFollows>) {
+    follows.stop(window.label());
+}
+
 /// Lists what a Sweep would stop and the memory it frees; stops nothing.
 #[tauri::command]
 pub async fn plan_sweep(
@@ -107,13 +167,43 @@ pub async fn sweep(
 
 #[tauri::command]
 pub fn open_table_window(app: AppHandle) -> Result<(), String> {
-    table_window::open(&app).map_err(|error| format!("cannot open the table window: {error}"))
+    windows::open_table(&app).map_err(|error| format!("cannot open the table window: {error}"))
+}
+
+#[tauri::command]
+pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
+    windows::open_settings(&app)
+        .map_err(|error| format!("cannot open the settings window: {error}"))
+}
+
+#[tauri::command]
+pub fn open_log_window(app: AppHandle, name: String) -> Result<(), String> {
+    windows::open_log(&app, &name).map_err(|error| format!("cannot open the log window: {error}"))
+}
+
+#[tauri::command]
+pub fn login_item_enabled(app: AppHandle) -> Result<bool, String> {
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|error| format!("cannot find the home folder: {error}"))?;
+    Ok(login_item::is_enabled(&home))
+}
+
+#[tauri::command]
+pub fn set_login_item_enabled(app: AppHandle, is_enabled: bool) -> Result<(), String> {
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|error| format!("cannot find the home folder: {error}"))?;
+    login_item::set_enabled(&home, is_enabled).map_err(|error| error.to_string())
 }
 
 /// Closes the table window and opens the popover in its place.
 #[tauri::command]
 pub fn back_to_popover(app: AppHandle) -> Result<(), String> {
-    table_window::close(&app).map_err(|error| format!("cannot close the table window: {error}"))?;
+    windows::close_table(&app)
+        .map_err(|error| format!("cannot close the table window: {error}"))?;
     popover::show(&app);
     Ok(())
 }

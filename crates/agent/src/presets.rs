@@ -17,10 +17,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use leftlit_core::observation::{PresetRun, PresetSample};
 use leftlit_core::paths;
-use leftlit_core::preset::{PresetDefinition, expand_home, parse_presets};
+use leftlit_core::preset::{
+    PresetDefinition, PresetEditError, delete_preset, expand_home, parse_presets, put_preset,
+};
 use leftlit_core::protocol::{
-    PortConflict, PresetStartRequest, PresetStartResult, PresetStopped, ProtocolError,
-    ProtocolErrorCode, Snapshot, StopOutcome,
+    PortConflict, PresetPutRequest, PresetStartRequest, PresetStartResult, PresetStopped,
+    ProtocolError, ProtocolErrorCode, Snapshot, StopOutcome,
 };
 use rustix::io::Errno;
 use rustix::process::{Pid as GroupId, Signal, kill_process_group, test_kill_process_group};
@@ -136,6 +138,7 @@ impl PresetSupervisor {
             |run: &RecordedRun| run.to_sample_run(self.read_exit_code(&run.definition.name));
         let defined = definitions.presets.iter().map(|definition| PresetSample {
             definition: definition.clone(),
+            is_defined: true,
             run: runs.get(&definition.name).map(sample_run),
         });
         let undefined = runs
@@ -148,6 +151,7 @@ impl PresetSupervisor {
             })
             .map(|(_, run)| PresetSample {
                 definition: run.definition.clone(),
+                is_defined: false,
                 run: Some(sample_run(run)),
             });
         (
@@ -223,6 +227,77 @@ impl PresetSupervisor {
             Err(error) => return Err(error),
         }
         self.start(request, latest)
+    }
+
+    /// Writes the Preset into `presets.toml`, keeping the rest of the file as it was.
+    pub fn put(&self, request: &PresetPutRequest) -> Result<(), ProtocolError> {
+        let definition = &request.definition;
+        self.edit_config(|text| {
+            let edited = put_preset(text, request.original_name.as_deref(), definition)
+                .map_err(refuse_edit)?;
+            let folder = expand_home(&definition.cwd, &self.home);
+            if !Path::new(&folder).is_dir() {
+                return Err(refuse(
+                    ProtocolErrorCode::PresetFolderMissing,
+                    format!("the working folder {folder} does not exist"),
+                ));
+            }
+            Ok(edited)
+        })
+    }
+
+    pub fn delete(&self, name: &str) -> Result<(), ProtocolError> {
+        self.edit_config(|text| delete_preset(text, name).map_err(refuse_edit))
+    }
+
+    /// The log of a Preset that is defined or has a recorded run.
+    pub fn log_path(&self, name: &str) -> Result<PathBuf, ProtocolError> {
+        let is_defined = lock(&self.definitions)
+            .presets
+            .iter()
+            .any(|preset| preset.name == name);
+        if !is_defined && !lock(&self.runs).contains_key(name) {
+            return Err(refuse(
+                ProtocolErrorCode::PresetNotFound,
+                format!("no Preset is named {name:?}"),
+            ));
+        }
+        Ok(self.logs_dir.join(format!("{name}.log")))
+    }
+
+    /// Reads, edits and replaces `presets.toml` in one step, so two edits from the app cannot
+    /// lose each other's change, then picks up the result like a hand edit.
+    fn edit_config(
+        &self,
+        edit: impl FnOnce(&str) -> Result<String, ProtocolError>,
+    ) -> Result<(), ProtocolError> {
+        let definitions = lock(&self.definitions);
+        // A symlinked file (dotfiles) is edited where it lives instead of replacing the link.
+        let target =
+            fs::canonicalize(&self.config_path).unwrap_or_else(|_| self.config_path.clone());
+        let uneditable = |what: &str, error: io::Error| {
+            refuse(
+                ProtocolErrorCode::PresetConfigUneditable,
+                format!("cannot {what} {}: {error}", target.display()),
+            )
+        };
+        let text = match fs::read_to_string(&target) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(uneditable("read", error)),
+        };
+        let edited = edit(&text)?;
+        if let Some(folder) = target.parent() {
+            fs::create_dir_all(folder)
+                .map_err(|error| uneditable("create the folder of", error))?;
+        }
+        let temporary = target.with_extension("toml.tmp");
+        fs::write(&temporary, edited)
+            .and_then(|()| fs::rename(&temporary, &target))
+            .map_err(|error| uneditable("write", error))?;
+        drop(definitions);
+        self.reload_if_changed();
+        Ok(())
     }
 
     fn definition(&self, name: &str) -> Result<PresetDefinition, ProtocolError> {
@@ -461,6 +536,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn refuse_edit(error: PresetEditError) -> ProtocolError {
+    let code = match error {
+        PresetEditError::UneditableFile(_) => ProtocolErrorCode::PresetConfigUneditable,
+        PresetEditError::InvalidName(_) => ProtocolErrorCode::PresetNameInvalid,
+        PresetEditError::NameTaken(_) => ProtocolErrorCode::PresetNameTaken,
+        PresetEditError::EmptyCommand => ProtocolErrorCode::PresetCommandEmpty,
+        PresetEditError::NotFound(_) => ProtocolErrorCode::PresetNotFound,
+    };
+    refuse(code, error.to_string())
 }
 
 fn refuse(code: ProtocolErrorCode, message: String) -> ProtocolError {

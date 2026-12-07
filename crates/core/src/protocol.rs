@@ -3,8 +3,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::preset::PresetDefinition;
+
 /// Bumped on any change an older peer cannot read.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -28,6 +30,14 @@ pub enum Request {
     PresetStop(PresetName),
     /// Stops the Preset if it runs, then starts it like `preset_start`.
     PresetRestart(PresetStartRequest),
+    /// Adds a Preset to `presets.toml`, or replaces one; a running Preset keeps running.
+    PresetPut(PresetPutRequest),
+    /// Removes a Preset from `presets.toml`; a running Preset keeps running until stopped.
+    PresetDelete(PresetName),
+    /// Answers with the last lines of the Preset's log, then sends each new batch of lines
+    /// under the same id until the client closes the connection. The connection carries
+    /// nothing else from then on.
+    LogTail(LogTailRequest),
     /// Which Leftovers a Sweep would stop, from the latest sample; nothing is stopped.
     SweepPlan(SweepSelection),
     /// Stops the confirmed targets of a plan, each like `stop`.
@@ -69,6 +79,22 @@ pub struct PresetStartRequest {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct PresetPutRequest {
+    /// The Preset being edited, which may be renamed; `None` adds a new one.
+    pub original_name: Option<String>,
+    pub definition: PresetDefinition,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LogTailRequest {
+    pub name: String,
+    /// How many of the last lines to send first; the Agent caps it.
+    pub lines: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct StopRequest {
     pub pid: u32,
     /// `Server::started_at` from the sample the request is based on; a process with this PID
@@ -102,6 +128,9 @@ pub enum Reply {
     Stopped(Stopped),
     PresetStarted(PresetStartResult),
     PresetStopped(PresetStopped),
+    PresetSaved(PresetName),
+    PresetDeleted(PresetName),
+    LogLines(LogLines),
     SweepPlanned(SweepPlan),
     Swept(SweepResult),
     Error(ProtocolError),
@@ -175,10 +204,10 @@ pub enum ServerRole {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct PresetView {
-    pub name: String,
-    pub command: String,
-    pub cwd: String,
-    pub expected_ports: Vec<u16>,
+    pub definition: PresetDefinition,
+    /// False for a run whose Preset was renamed or removed from `presets.toml`; it can still be
+    /// stopped, but not started or edited.
+    pub is_defined: bool,
     /// Ports its processes actually listen on, sorted.
     pub ports: Vec<u16>,
     pub state: PresetState,
@@ -212,6 +241,15 @@ pub struct PresetStartResult {
     /// Other processes already listening on expected ports; `is_started` is false when there are
     /// any and the request did not accept them.
     pub port_conflicts: Vec<PortConflict>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LogLines {
+    /// Complete lines, without their line breaks; a line still being written waits for its end.
+    pub lines: Vec<String>,
+    /// True when the Preset was started again and these lines begin its new log.
+    pub is_new_run: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -332,6 +370,18 @@ pub enum ProtocolErrorCode {
     PresetNotRunning,
     /// Its log file or process could not be created.
     PresetStartFailed,
+    /// The name holds characters other than letters, digits, `-`, `_` and `.`, or starts with `.`.
+    PresetNameInvalid,
+    /// Another Preset already has the name.
+    PresetNameTaken,
+    PresetCommandEmpty,
+    /// The working folder does not exist on the Host.
+    PresetFolderMissing,
+    /// `presets.toml` does not parse, or keeps Presets in a form the Agent cannot edit without
+    /// losing what the user wrote; it is left untouched.
+    PresetConfigUneditable,
+    /// The log file exists but cannot be read.
+    LogUnreadable,
     /// The Agent hit an internal error while answering.
     AgentFailure,
 }
@@ -364,7 +414,7 @@ mod tests {
 
         assert_eq!(
             line,
-            "{\"id\":7,\"method\":\"hello\",\"params\":{\"client_version\":\"0.1.0\",\"protocol_version\":5}}\n"
+            "{\"id\":7,\"method\":\"hello\",\"params\":{\"client_version\":\"0.1.0\",\"protocol_version\":6}}\n"
         );
         assert_eq!(decode_line::<ClientMessage>(&line).unwrap(), message);
     }

@@ -1,0 +1,173 @@
+import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
+import { Divider } from '@astryxdesign/core/Divider';
+import { Heading } from '@astryxdesign/core/Heading';
+import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
+import { Spinner } from '@astryxdesign/core/Spinner';
+import { Stack } from '@astryxdesign/core/Stack';
+import { Text } from '@astryxdesign/core/Text';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { followLog, unfollowLog } from './agent';
+import type { LogEvent } from './host/LogEvent';
+import { useTranslate } from './i18n';
+import type { LogLines } from './protocol/LogLines';
+import type { ProtocolErrorCode } from './protocol/ProtocolErrorCode';
+import { PresetStateToken } from './PresetStateToken';
+import { logFailure, reasonFor } from './requestFailure';
+import { useHostView } from './useHostView';
+
+// Goal: a scroll this close to the end still counts as following the newest lines.
+const BOTTOM_TOLERANCE_PIXELS = 24;
+const INITIAL_LINES = 500;
+const MAX_LINES = 2000;
+
+type FollowStatus = { kind: 'loading' } | { kind: 'following' } | { kind: 'ended'; detail: string } | { kind: 'failed'; code: ProtocolErrorCode | null };
+/** Lines of one run of the Preset; a segment that starts a new run gets a divider above it. */
+type LogSegment = { id: number; isNewRun: boolean; lines: string[] };
+
+// Goal: a follow starts only after this window's previous unfollow has been handled, so a late
+// unfollow (React's StrictMode remount, a retry) never cancels the stream that replaced it.
+let lastUnfollow: Promise<void> = Promise.resolve();
+
+export const LogWindow = ({ presetName }: { presetName: string }) => {
+  const view = useHostView();
+  const [attempt, setAttempt] = useState(0);
+  const { segments, status } = useLogFollow({ presetName, attempt });
+  const scrollRef = useStickToBottom(segments);
+  const preset = view.status === 'connected' ? view.snapshot.presets.find((each) => each.definition.name === presetName) : undefined;
+  const retry = () => setAttempt((current) => current + 1);
+
+  return (
+    <Layout
+      header={
+        <LayoutHeader hasDivider>
+          <Stack gap={2}>
+            <Stack direction="horizontal" gap={2} vAlign="center">
+              <Heading level={4}>{presetName}</Heading>
+              {preset && <PresetStateToken state={preset.state} />}
+            </Stack>
+            <FollowBanner status={status} onRetry={retry} />
+          </Stack>
+        </LayoutHeader>
+      }
+      content={
+        <LayoutContent ref={scrollRef} isScrollable padding={3}>
+          <LogBody segments={segments} status={status} />
+        </LayoutContent>
+      }
+    />
+  );
+};
+
+const useLogFollow = ({ presetName, attempt }: { presetName: string; attempt: number }) => {
+  const [segments, setSegments] = useState<LogSegment[]>([]);
+  const [status, setStatus] = useState<FollowStatus>({ kind: 'loading' });
+
+  useEffect(() => {
+    let isActive = true;
+    let nextSegmentId = 0;
+    // A fresh follow resends the recent lines, so it starts from an empty view.
+    setSegments([]);
+    setStatus({ kind: 'loading' });
+
+    const receive = (event: LogEvent) => {
+      if (!isActive) return;
+      if (event.kind === 'ended') {
+        setStatus({ kind: 'ended', detail: event.data.detail });
+        return;
+      }
+      const segmentId = nextSegmentId++;
+      setSegments((current) => appendBatch({ segments: current, batch: event.data, segmentId }));
+      setStatus({ kind: 'following' });
+    };
+
+    lastUnfollow
+      .then(() => (isActive ? followLog(presetName, INITIAL_LINES, receive) : undefined))
+      .catch((error: unknown) => {
+        const { code } = logFailure(`Following the log of Preset ${presetName}`, error);
+        if (isActive) setStatus({ kind: 'failed', code });
+      });
+
+    return () => {
+      isActive = false;
+      lastUnfollow = unfollowLog().catch((error: unknown) => console.error('Unfollowing the log failed:', error));
+    };
+  }, [presetName, attempt]);
+
+  return { segments, status };
+};
+
+/** Keeps the newest line in view while the user is at the bottom, and leaves the scroll alone otherwise. */
+const useStickToBottom = (segments: LogSegment[]) => {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const isAtBottom = useRef(true);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const track = () => {
+      isAtBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight <= BOTTOM_TOLERANCE_PIXELS;
+    };
+    element.addEventListener('scroll', track, { passive: true });
+    return () => element.removeEventListener('scroll', track);
+  }, []);
+
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (element && isAtBottom.current) element.scrollTop = element.scrollHeight;
+  }, [segments]);
+
+  return scrollRef;
+};
+
+const FollowBanner = ({ status, onRetry }: { status: FollowStatus; onRetry: () => void }) => {
+  const t = useTranslate();
+  const retryButton = <Button variant="secondary" size="sm" label={t('retry')} onClick={onRetry} />;
+  if (status.kind === 'ended') return <Banner status="warning" title={t('logEnded')} description={status.detail} endContent={retryButton} />;
+  if (status.kind === 'failed') return <Banner status="error" title={t('logFollowFailed', { reason: reasonFor(t, status.code) })} endContent={retryButton} />;
+  return null;
+};
+
+const LogBody = ({ segments, status }: { segments: LogSegment[]; status: FollowStatus }) => {
+  const t = useTranslate();
+  if (status.kind === 'loading') return <Spinner size="sm" label={t('logLoading')} />;
+  if (segments.every((segment) => segment.lines.length === 0)) {
+    return status.kind === 'following' ? (
+      <Text type="supporting" color="secondary">
+        {t('logEmpty')}
+      </Text>
+    ) : null;
+  }
+  return (
+    // Constraint: log lines keep their indentation and long tokens still wrap; no Astryx prop sets white-space.
+    <Stack gap={1} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      {segments.map((segment, index) => (
+        <Fragment key={segment.id}>
+          {segment.isNewRun && index > 0 && <Divider label={t('logNewRun')} />}
+          <Text type="code">{segment.lines.join('\n')}</Text>
+        </Fragment>
+      ))}
+    </Stack>
+  );
+};
+
+const appendBatch = ({ segments, batch, segmentId }: { segments: LogSegment[]; batch: LogLines; segmentId: number }): LogSegment[] => {
+  // An empty first batch (the Preset never ran) must not put a divider above its first run.
+  const shown = segments.filter((segment) => segment.lines.length > 0);
+  const last = shown.at(-1);
+  const appended =
+    batch.is_new_run || !last
+      ? [...shown, { id: segmentId, isNewRun: batch.is_new_run, lines: batch.lines }]
+      : [...shown.slice(0, -1), { ...last, lines: [...last.lines, ...batch.lines] }];
+  return dropOldestLines(appended, countLines(appended) - MAX_LINES);
+};
+
+const countLines = (segments: LogSegment[]) => segments.reduce((total, segment) => total + segment.lines.length, 0);
+
+/** Drops `excess` lines from the start; a run cut at its start loses its divider, which no longer marks where it began. */
+const dropOldestLines = (segments: LogSegment[], excess: number): LogSegment[] => {
+  const [first, ...rest] = segments;
+  if (!first || excess <= 0) return segments;
+  if (excess >= first.lines.length) return dropOldestLines(rest, excess - first.lines.length);
+  return [{ ...first, isNewRun: false, lines: first.lines.slice(excess) }, ...rest];
+};

@@ -9,13 +9,17 @@ use std::time::Duration;
 use leftlit_core::classify::build_snapshot;
 use leftlit_core::observation::HostSample;
 use leftlit_core::protocol::{
-    AgentHello, AgentMessage, ClientMessage, PROTOCOL_VERSION, PresetName, ProtocolError,
-    ProtocolErrorCode, Reply, Request, Snapshot, decode_line, encode_line,
+    AgentHello, AgentMessage, ClientMessage, LogLines, LogTailRequest, PROTOCOL_VERSION,
+    PresetName, ProtocolError, ProtocolErrorCode, Reply, Request, Snapshot, decode_line,
+    encode_line,
 };
 use leftlit_core::sweep::plan_sweep;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{mpsc as async_mpsc, oneshot, watch};
+
+use crate::logs::{self, LogFollower};
 
 use crate::observe::{Sampler, listeners_for_this_host};
 use crate::presets::PresetSupervisor;
@@ -28,6 +32,8 @@ const MAX_LINE_BYTES: u64 = 64 * 1024;
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
 // Goal: one sample takes well under a second; this only stops a stuck sampler from holding a reply.
 const RESAMPLE_TIMEOUT: Duration = Duration::from_secs(3);
+// Goal: a burst of output waits in the follower thread instead of growing without bound.
+const LOG_BATCH_BACKLOG: usize = 64;
 
 /// What every connection works with.
 #[derive(Clone)]
@@ -232,12 +238,118 @@ async fn answer_connection(stream: UnixStream, services: Services) -> io::Result
         let reply = if is_oversized {
             invalid_message(format!("a line is longer than {MAX_LINE_BYTES} bytes"))
         } else {
-            answer_line(&line, &services).await
+            match read_message(&line) {
+                Ok(ClientMessage {
+                    id,
+                    request: Request::LogTail(request),
+                }) => match start_log_follow(&request, &services.presets).await {
+                    Ok((first, batches)) => {
+                        return stream_log(id, first, batches, reader, writer).await;
+                    }
+                    Err(error) => AgentMessage {
+                        id,
+                        reply: Reply::Error(error),
+                    },
+                },
+                Ok(message) => AgentMessage {
+                    id: message.id,
+                    reply: answer_request(message.request, &services).await,
+                },
+                Err(reason) => invalid_message(reason),
+            }
         };
-        let encoded = encode_line(&reply).map_err(io::Error::other)?;
-        writer.write_all(encoded.as_bytes()).await?;
+        write_message(&mut writer, &reply).await?;
         if is_oversized {
             skip_rest_of_line(&mut reader).await?;
+        }
+    }
+}
+
+async fn write_message(writer: &mut OwnedWriteHalf, message: &AgentMessage) -> io::Result<()> {
+    let encoded = encode_line(message).map_err(io::Error::other)?;
+    writer.write_all(encoded.as_bytes()).await
+}
+
+/// Reads the last lines, then follows the log on a thread of its own, which stops once the
+/// connection drops the receiving end.
+async fn start_log_follow(
+    request: &LogTailRequest,
+    presets: &PresetSupervisor,
+) -> Result<
+    (
+        LogLines,
+        async_mpsc::Receiver<Result<LogLines, ProtocolError>>,
+    ),
+    ProtocolError,
+> {
+    let path = presets.log_path(&request.name)?;
+    let lines = request.lines;
+    let (follower, first) = tokio::task::spawn_blocking(move || LogFollower::open(path, lines))
+        .await
+        .map_err(|error| ProtocolError {
+            code: ProtocolErrorCode::AgentFailure,
+            message: format!("the log task failed: {error}"),
+        })?
+        .map_err(unreadable_log)?;
+    let (sender, receiver) = async_mpsc::channel(LOG_BATCH_BACKLOG);
+    thread::spawn(move || follow_log_file(follower, &sender));
+    Ok((first, receiver))
+}
+
+fn follow_log_file(
+    mut follower: LogFollower,
+    sender: &async_mpsc::Sender<Result<LogLines, ProtocolError>>,
+) {
+    loop {
+        thread::sleep(logs::POLL_INTERVAL);
+        if sender.is_closed() {
+            return;
+        }
+        let batches = match follower.read_new() {
+            Ok(batches) => batches,
+            Err(error) => {
+                // The connection may already be gone; then nobody needs the reason.
+                let _ = sender.blocking_send(Err(unreadable_log(error)));
+                return;
+            }
+        };
+        for batch in batches {
+            if sender.blocking_send(Ok(batch)).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+fn unreadable_log(error: io::Error) -> ProtocolError {
+    ProtocolError {
+        code: ProtocolErrorCode::LogUnreadable,
+        message: format!("cannot read the Preset log: {error}"),
+    }
+}
+
+/// Sends each batch under the request's id until the client closes the connection. Anything
+/// the client sends meanwhile is ignored.
+async fn stream_log(
+    id: u32,
+    first: LogLines,
+    mut batches: async_mpsc::Receiver<Result<LogLines, ProtocolError>>,
+    mut reader: BufReader<OwnedReadHalf>,
+    mut writer: OwnedWriteHalf,
+) -> io::Result<()> {
+    let to_message = |reply| AgentMessage { id, reply };
+    write_message(&mut writer, &to_message(Reply::LogLines(first))).await?;
+    let mut ignored = [0_u8; 256];
+    loop {
+        tokio::select! {
+            batch = batches.recv() => match batch {
+                Some(Ok(lines)) => write_message(&mut writer, &to_message(Reply::LogLines(lines))).await?,
+                Some(Err(error)) => return write_message(&mut writer, &to_message(Reply::Error(error))).await,
+                None => return Ok(()),
+            },
+            read = reader.read(&mut ignored) => if read? == 0 {
+                return Ok(());
+            },
         }
     }
 }
@@ -258,18 +370,11 @@ async fn skip_rest_of_line<R: AsyncBufReadExt + Unpin>(reader: &mut R) -> io::Re
     }
 }
 
-async fn answer_line(line: &[u8], services: &Services) -> AgentMessage {
-    let text = match std::str::from_utf8(line) {
-        Ok(text) => text,
-        Err(error) => return invalid_message(format!("a line is not UTF-8: {error}")),
-    };
-    match decode_line::<ClientMessage>(text) {
-        Ok(message) => AgentMessage {
-            id: message.id,
-            reply: answer_request(message.request, services).await,
-        },
-        Err(error) => invalid_message(error.to_string()),
-    }
+/// The error is why the line is not a request.
+fn read_message(line: &[u8]) -> Result<ClientMessage, String> {
+    let text =
+        std::str::from_utf8(line).map_err(|error| format!("a line is not UTF-8: {error}"))?;
+    decode_line::<ClientMessage>(text).map_err(|error| error.to_string())
 }
 
 fn invalid_message(message: String) -> AgentMessage {
@@ -305,6 +410,31 @@ async fn answer_request(request: Request, services: &Services) -> Reply {
             change_host(services, move |latest| presets.restart(&request, latest)).await,
             Reply::PresetStarted,
         ),
+        Request::PresetPut(request) => {
+            let saved = PresetName {
+                name: request.definition.name.clone(),
+            };
+            to_reply(
+                change_host(services, move |_| presets.put(&request))
+                    .await
+                    .map(|()| saved),
+                Reply::PresetSaved,
+            )
+        }
+        Request::PresetDelete(PresetName { name }) => {
+            let deleted = PresetName { name: name.clone() };
+            to_reply(
+                change_host(services, move |_| presets.delete(&name))
+                    .await
+                    .map(|()| deleted),
+                Reply::PresetDeleted,
+            )
+        }
+        // Constraint: answer_connection turns log_tail into a stream before it gets here.
+        Request::LogTail(_) => Reply::Error(ProtocolError {
+            code: ProtocolErrorCode::AgentFailure,
+            message: "log_tail is answered as a stream".into(),
+        }),
         Request::SweepPlan(selection) => {
             Reply::SweepPlanned(plan_sweep(&services.sampling.latest.borrow(), &selection))
         }

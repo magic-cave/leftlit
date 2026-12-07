@@ -261,10 +261,8 @@ fn describe_presets(
                 None => 0,
             };
             PresetView {
-                name: definition.name.clone(),
-                command: definition.command.clone(),
-                cwd: definition.cwd.clone(),
-                expected_ports: definition.ports.clone(),
+                definition: definition.clone(),
+                is_defined: preset.is_defined,
                 ports: ports.into_iter().collect(),
                 state,
                 pid: live_leader.map(|run| run.leader_pid),
@@ -425,6 +423,7 @@ mod tests {
                     ports,
                     env: Default::default(),
                 },
+                is_defined: true,
                 run,
             }
         }
