@@ -97,6 +97,20 @@ pub async fn install(alias: &str, linux_agents_dir: &Path) -> Result<LingerRepor
     Ok(parse_linger_report(&report))
 }
 
+/// Whether ssh can log in to the Host and run a command.
+pub async fn is_reachable(alias: &str) -> bool {
+    run_ssh(
+        alias,
+        "reachability check",
+        "true",
+        Vec::new(),
+        QUICK_STEP_TIMEOUT,
+    )
+    .await
+    .inspect_err(|error| eprintln!("leftlit: {alias} is not reachable over ssh: {error}"))
+    .is_ok()
+}
+
 pub async fn read_linger(alias: &str) -> Result<LingerReport, InstallError> {
     let report = run_ssh(
         alias,

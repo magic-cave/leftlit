@@ -336,7 +336,15 @@ impl Host {
                     session.hello().agent_version,
                     session.hello().protocol_version
                 ),
-                Err(error) if is_unreachable(&error) => return Err(error.to_string()),
+                Err(error) if is_ssh_failure(&error) => return Err(error.to_string()),
+                // ssh got in but nothing answered: either the network stalled, or the Agent
+                // there is broken; only a Host that ssh still reaches gets a new Agent.
+                Err(error) if is_silent(&error) => {
+                    if !remote_install::is_reachable(&alias).await {
+                        return Err(error.to_string());
+                    }
+                    error.to_string()
+                }
                 Err(error) => error.to_string(),
             }
         };
@@ -421,18 +429,21 @@ impl Host {
     }
 }
 
-/// Whether the network or ssh failed, as opposed to the Agent on a reachable Host.
-fn is_unreachable(error: &AgentClientError) -> bool {
+/// Whether ssh itself could not run or reach the Host, as opposed to the Agent there.
+fn is_ssh_failure(error: &AgentClientError) -> bool {
     match error {
         AgentClientError::Spawn(_) => true,
-        AgentClientError::Bridge {
-            exit_code, cause, ..
-        } => {
-            *exit_code == Some(SSH_FAILURE_EXIT_CODE)
-                || matches!(**cause, AgentClientError::Timeout(_))
-        }
+        AgentClientError::Bridge { exit_code, .. } => *exit_code == Some(SSH_FAILURE_EXIT_CODE),
         _ => false,
     }
+}
+
+/// The bridge ran but no greeting came back in time.
+fn is_silent(error: &AgentClientError) -> bool {
+    matches!(
+        error,
+        AgentClientError::Bridge { cause, .. } if matches!(**cause, AgentClientError::Timeout(_))
+    )
 }
 
 fn is_current(hello: &AgentHello) -> bool {
@@ -616,26 +627,19 @@ mod tests {
     }
 
     #[test]
-    fn only_network_and_ssh_failures_count_as_unreachable() {
+    fn tells_an_ssh_failure_from_a_silent_or_missing_agent() {
         let bridge = |exit_code, cause| AgentClientError::Bridge {
             exit_code,
             stderr: String::new(),
             cause: Box::new(cause),
         };
+        let unreachable = bridge(Some(SSH_FAILURE_EXIT_CODE), AgentClientError::Closed);
+        let silent = bridge(None, AgentClientError::Timeout(Duration::from_secs(1)));
+        let missing = bridge(Some(127), AgentClientError::Closed);
 
-        assert!(is_unreachable(&bridge(
-            Some(SSH_FAILURE_EXIT_CODE),
-            AgentClientError::Closed
-        )));
-        assert!(is_unreachable(&bridge(
-            None,
-            AgentClientError::Timeout(Duration::from_secs(1))
-        )));
-        assert!(!is_unreachable(&bridge(
-            Some(127),
-            AgentClientError::Closed
-        )));
-        assert!(!is_unreachable(&bridge(Some(1), AgentClientError::Closed)));
+        assert!(is_ssh_failure(&unreachable) && !is_silent(&unreachable));
+        assert!(!is_ssh_failure(&silent) && is_silent(&silent));
+        assert!(!is_ssh_failure(&missing) && !is_silent(&missing));
     }
 
     #[test]
