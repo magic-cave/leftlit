@@ -32,13 +32,15 @@ struct OpenLog {
     position: u64,
     /// The bytes after the last line break, waiting for the rest of their line.
     partial: Vec<u8>,
+    /// Set for a run that has not sent a line yet; a new log is often still empty when noticed.
+    is_new_run_pending: bool,
 }
 
 impl LogFollower {
     /// Returns the last `lines` complete lines of the log; none when the Preset never started.
     pub fn open(path: PathBuf, lines: u32) -> io::Result<(Self, LogLines)> {
         let mut follower = Self { path, open: None };
-        let Some(mut log) = follower.open_current()? else {
+        let Some(mut log) = follower.open_current(false)? else {
             return Ok((follower, no_lines()));
         };
         let start = log.file.metadata()?.len().saturating_sub(TAIL_WINDOW_BYTES);
@@ -79,9 +81,9 @@ impl LogFollower {
         let mut batches = Vec::new();
         let Some(log) = self.open.as_mut() else {
             if current.is_some()
-                && let Some(mut log) = self.open_current()?
+                && let Some(mut log) = self.open_current(true)?
             {
-                batches.push(log.take_new_lines(true)?);
+                batches.push(log.take_new_lines()?);
                 self.open = Some(log);
             }
             return Ok(non_empty(batches));
@@ -92,24 +94,25 @@ impl LogFollower {
             log.file.seek(SeekFrom::Start(0))?;
             log.position = 0;
             log.partial.clear();
-            batches.push(log.take_new_lines(true)?);
+            log.is_new_run_pending = true;
+            batches.push(log.take_new_lines()?);
             return Ok(non_empty(batches));
         }
         // The previous file still holds whatever was written before it was renamed away.
-        let mut remaining = log.take_new_lines(false)?;
+        let mut remaining = log.take_new_lines()?;
         let is_replaced = current.is_some() && !is_same_file;
         if is_replaced {
             remaining.lines.extend(log.flush_partial());
         }
         batches.push(remaining);
-        if is_replaced && let Some(mut next) = self.open_current()? {
-            batches.push(next.take_new_lines(true)?);
+        if is_replaced && let Some(mut next) = self.open_current(true)? {
+            batches.push(next.take_new_lines()?);
             self.open = Some(next);
         }
         Ok(non_empty(batches))
     }
 
-    fn open_current(&self) -> io::Result<Option<OpenLog>> {
+    fn open_current(&self, is_new_run: bool) -> io::Result<Option<OpenLog>> {
         match File::open(&self.path) {
             Ok(file) => {
                 let identity = identity_of(&file.metadata()?);
@@ -118,6 +121,7 @@ impl LogFollower {
                     identity,
                     position: 0,
                     partial: Vec::new(),
+                    is_new_run_pending: is_new_run,
                 }))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -133,13 +137,15 @@ impl OpenLog {
         Ok(())
     }
 
-    fn take_new_lines(&mut self, is_new_run: bool) -> io::Result<LogLines> {
+    fn take_new_lines(&mut self) -> io::Result<LogLines> {
         let mut bytes = Vec::new();
         self.read_appended(&mut bytes)?;
-        Ok(LogLines {
-            lines: split_lines(&bytes, &mut self.partial),
-            is_new_run,
-        })
+        let lines = split_lines(&bytes, &mut self.partial);
+        let is_new_run = self.is_new_run_pending;
+        if !lines.is_empty() {
+            self.is_new_run_pending = false;
+        }
+        Ok(LogLines { lines, is_new_run })
     }
 
     /// The old run's last line, when it ended without a line break.
@@ -263,6 +269,24 @@ mod tests {
         assert!(!batches[0].is_new_run);
         assert_eq!(lines(&batches[1]), ["fresh"]);
         assert!(batches[1].is_new_run);
+    }
+
+    #[test]
+    fn a_new_run_still_empty_when_noticed_marks_its_first_lines() {
+        let log = Log::new("old\n");
+        let (mut follower, _) = LogFollower::open(log.path.clone(), 10).unwrap();
+
+        log.start_new_run("");
+        let while_empty = follower.read_new().unwrap();
+        log.append("booting\n");
+        let batches = follower.read_new().unwrap();
+        log.append("ready\n");
+        let later = follower.read_new().unwrap();
+
+        assert!(while_empty.is_empty());
+        assert_eq!(lines(&batches[0]), ["booting"]);
+        assert!(batches[0].is_new_run);
+        assert!(!later[0].is_new_run);
     }
 
     #[test]
