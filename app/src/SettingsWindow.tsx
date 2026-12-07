@@ -12,24 +12,29 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
 import { useEffect, useState, type ReactNode } from 'react';
-import { deletePreset, fetchLoginItemEnabled, setLoginItemEnabled } from './agent';
+import { deletePreset, fetchLoginItemEnabled, reinstallAgent, removeRemoteHost, setLoginItemEnabled } from './agent';
 import { shortenPath } from './format';
+import type { HostEntry } from './host/HostEntry';
 import type { HostView } from './host/HostView';
+import { hostChangeReasonMessage, readHostChangeFailure } from './hostChangeFailure';
+import { HostFormDialog } from './HostFormDialog';
+import { hostName } from './hostScope';
+import { HostStatus, LingerBanner } from './HostSection';
 import { useTranslate } from './i18n';
 import { PresetFormDialog } from './PresetFormDialog';
 import type { PresetDefinition } from './protocol/PresetDefinition';
 import type { Snapshot } from './protocol/Snapshot';
 import { describeFailure } from './requestFailure';
-import { useHostView } from './useHostView';
+import { useHosts } from './useHosts';
 
 type LoginItemState = { status: 'loading' } | { status: 'ready'; isEnabled: boolean } | { status: 'failed' };
 /** `original` is the Preset being edited; `null` adds a new one. */
 type PresetFormTarget = { original: PresetDefinition | null };
 
-/** Sections stack in one scrolling page; a Hosts section joins them once remote Hosts exist. */
+/** Sections stack in one scrolling page. */
 export const SettingsWindow = () => {
   const t = useTranslate();
-  const view = useHostView();
+  const hosts = useHosts();
   return (
     <Layout
       header={
@@ -40,7 +45,11 @@ export const SettingsWindow = () => {
       content={
         <LayoutContent isScrollable padding={4}>
           <Stack gap={4}>
-            <PresetSettings view={view} />
+            <HostSettings hosts={hosts} />
+            <Divider />
+            {hosts.map((host) => (
+              <PresetSettings key={host.id} host={host} title={hosts.length > 1 ? t('presetsOnHost', { host: hostName(t, host) }) : t('presets')} />
+            ))}
             <Divider />
             <GeneralSettings />
           </Stack>
@@ -64,16 +73,123 @@ const SettingsSectionHeader = ({ title, description, endContent }: { title: stri
   </Stack>
 );
 
-const PresetSettings = ({ view }: { view: HostView }) => {
+const HostSettings = ({ hosts }: { hosts: HostEntry[] }) => {
+  const t = useTranslate();
+  const [isAdding, setIsAdding] = useState(false);
+  const [removing, setRemoving] = useState<HostEntry | null>(null);
+  return (
+    <Stack gap={2}>
+      <SettingsSectionHeader
+        title={t('hosts')}
+        description={t('hostsDescription')}
+        endContent={<Button variant="secondary" size="sm" label={t('hostAdd')} onClick={() => setIsAdding(true)} />}
+      />
+      <List density="compact" hasDividers>
+        {hosts.map((host) => (
+          <HostRow key={host.id} host={host} onRemove={setRemoving} />
+        ))}
+      </List>
+      {isAdding && <HostFormDialog onClose={() => setIsAdding(false)} />}
+      {removing && <HostRemoveDialog host={removing} onClose={() => setRemoving(null)} />}
+    </Stack>
+  );
+};
+
+const HostRow = ({ host, onRemove }: { host: HostEntry; onRemove: (host: HostEntry) => void }) => {
+  const t = useTranslate();
+  const showToast = useToast();
+  const name = hostName(t, host);
+  const reinstall = async () => {
+    try {
+      await reinstallAgent(host.id);
+      showToast({ body: t('hostReinstallStarted', { name }), uniqueID: `host-reinstall-${host.id}` });
+    } catch (error: unknown) {
+      const reason = describeFailure(t, `Reinstalling the Agent on ${name}`, error);
+      showToast({ type: 'error', body: t('hostChangeFailed', { reason }), uniqueID: `host-reinstall-${host.id}` });
+    }
+  };
+  return (
+    <Item
+      label={
+        <Stack direction="horizontal" gap={1} vAlign="center">
+          <Text weight="semibold">{name}</Text>
+          {host.remote && host.remote.alias !== name && (
+            <Text type="code" color="secondary">
+              {host.remote.alias}
+            </Text>
+          )}
+        </Stack>
+      }
+      description={
+        <Stack gap={1}>
+          <HostStatus host={host} />
+          {host.linger_command && <LingerBanner hostName={name} command={host.linger_command} />}
+        </Stack>
+      }
+      endContent={
+        host.remote && (
+          <Stack direction="horizontal" gap={1} vAlign="center">
+            <Button variant="ghost" size="sm" label={t('hostReinstall')} isDisabled={host.view.status === 'installing'} clickAction={reinstall} />
+            <Button variant="ghost" size="sm" label={t('hostRemove')} onClick={() => onRemove(host)} />
+          </Stack>
+        )
+      }
+    />
+  );
+};
+
+/** Mount it to open it. */
+const HostRemoveDialog = ({ host, onClose }: { host: HostEntry; onClose: () => void }) => {
+  const t = useTranslate();
+  const showToast = useToast();
+  const [isRemoving, setIsRemoving] = useState(false);
+  const name = hostName(t, host);
+
+  const confirmRemove = async () => {
+    if (isRemoving) return;
+    setIsRemoving(true);
+    try {
+      await removeRemoteHost(host.id);
+      showToast({ body: t('hostRemoved', { name }), uniqueID: `host-remove-${host.id}` });
+    } catch (error: unknown) {
+      const reason = readHostChangeFailure(`Removing Host ${name}`, error);
+      showToast({
+        type: 'error',
+        body: t('hostChangeFailed', { reason: reason ? hostChangeReasonMessage(t, reason) : t('reasonUnavailable') }),
+        uniqueID: `host-remove-${host.id}`,
+      });
+    }
+    setIsRemoving(false);
+    onClose();
+  };
+
+  return (
+    <AlertDialog
+      isOpen
+      onOpenChange={(isOpen) => {
+        if (!isOpen && !isRemoving) onClose();
+      }}
+      title={t('hostRemoveTitle', { name })}
+      description={t('hostRemoveDescription')}
+      actionLabel={t('hostRemove')}
+      cancelLabel={t('cancel')}
+      isActionLoading={isRemoving}
+      onAction={() => void confirmRemove()}
+    />
+  );
+};
+
+const PresetSettings = ({ host, title }: { host: HostEntry; title: string }) => {
   const t = useTranslate();
   const [formTarget, setFormTarget] = useState<PresetFormTarget | null>(null);
   const [deletingName, setDeletingName] = useState<string | null>(null);
+  const { view } = host;
   const definitions = view.status === 'connected' ? view.snapshot.presets.filter((preset) => preset.is_defined).map((preset) => preset.definition) : [];
 
   return (
     <Stack gap={2}>
       <SettingsSectionHeader
-        title={t('presets')}
+        title={title}
         description={t('presetsDescription')}
         endContent={
           <Button
@@ -93,12 +209,13 @@ const PresetSettings = ({ view }: { view: HostView }) => {
       />
       {formTarget && (
         <PresetFormDialog
+          hostId={host.id}
           original={formTarget.original}
           definedNames={definitions.map((definition) => definition.name)}
           onClose={() => setFormTarget(null)}
         />
       )}
-      {deletingName !== null && <PresetDeleteDialog name={deletingName} onClose={() => setDeletingName(null)} />}
+      {deletingName !== null && <PresetDeleteDialog hostId={host.id} name={deletingName} onClose={() => setDeletingName(null)} />}
     </Stack>
   );
 };
@@ -116,6 +233,7 @@ const PresetSettingsBody = ({
 }) => {
   const t = useTranslate();
   if (view.status === 'connecting') return <Spinner size="sm" label={t('agentConnecting')} />;
+  if (view.status === 'installing') return <Spinner size="sm" label={t('hostInstalling')} />;
   if (view.status === 'unreachable') {
     return (
       <Text type="supporting" color="secondary">
@@ -179,7 +297,7 @@ const PresetDefinitionRow = ({
 };
 
 /** Mount it to open it. */
-const PresetDeleteDialog = ({ name, onClose }: { name: string; onClose: () => void }) => {
+const PresetDeleteDialog = ({ hostId, name, onClose }: { hostId: string; name: string; onClose: () => void }) => {
   const t = useTranslate();
   const showToast = useToast();
   const [isDeleting, setIsDeleting] = useState(false);
@@ -188,7 +306,7 @@ const PresetDeleteDialog = ({ name, onClose }: { name: string; onClose: () => vo
     if (isDeleting) return;
     setIsDeleting(true);
     try {
-      await deletePreset(name);
+      await deletePreset(hostId, name);
       showToast({ body: t('presetDeleted', { name }), uniqueID: `preset-delete-${name}` });
     } catch (error: unknown) {
       const reason = describeFailure(t, `Deleting Preset ${name}`, error);

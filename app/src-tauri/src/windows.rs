@@ -5,14 +5,15 @@ use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::host::LocalHost;
+use crate::hosts::Hosts;
 use crate::log_follow::LogFollows;
 use crate::popover;
 
 pub const TABLE_LABEL: &str = "table";
 pub const SETTINGS_LABEL: &str = "settings";
 pub const LOG_LABEL: &str = "log";
-// Constraint: matches the query parameter the log view reads in app/src/main.tsx.
+// Constraint: match the query parameters the log view reads in app/src/main.tsx.
+const HOST_QUERY_KEY: &str = "host";
 const PRESET_QUERY_KEY: &str = "preset";
 const PAGE: &str = "index.html";
 
@@ -62,28 +63,40 @@ pub fn open_settings(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// One log window: opening another Preset's log points the open window at it.
-pub fn open_log(app: &AppHandle, name: &str) -> tauri::Result<()> {
+pub fn open_log(app: &AppHandle, host_id: &str, name: &str) -> tauri::Result<()> {
     popover::hide_popover(app);
-    let page = format!("{PAGE}?{}", preset_query(name));
+    let query = log_query(host_id, name);
+    let page = format!("{PAGE}?{query}");
     let window = match app.get_webview_window(LOG_LABEL) {
         Some(window) => {
             // The old page cannot unfollow once it is replaced, so its stream ends here.
             app.state::<LogFollows>().stop(LOG_LABEL);
             let mut url: Url = window.url()?;
-            url.set_query(Some(&preset_query(name)));
+            url.set_query(Some(&query));
             window.navigate(url)?;
             window
         }
         None => find_or_build(app, LOG_LABEL, &page, &LOG_SIZE)?,
     };
-    window.set_title(&format!("{name} — Leftlit"))?;
+    let host_name = app
+        .state::<Hosts>()
+        .get(host_id)
+        .ok()
+        .and_then(|host| host.remote.as_ref().map(|remote| remote.name.clone()));
+    let title = match host_name {
+        Some(host_name) => format!("{name} · {host_name} — Leftlit"),
+        None => format!("{name} — Leftlit"),
+    };
+    window.set_title(&title)?;
     focus(&window)
 }
 
-fn preset_query(name: &str) -> String {
+fn log_query(host_id: &str, name: &str) -> String {
     Url::parse("leftlit:/")
         .map(|mut url| {
-            url.query_pairs_mut().append_pair(PRESET_QUERY_KEY, name);
+            url.query_pairs_mut()
+                .append_pair(HOST_QUERY_KEY, host_id)
+                .append_pair(PRESET_QUERY_KEY, name);
             url.query().unwrap_or_default().to_string()
         })
         .unwrap_or_default()
@@ -108,12 +121,12 @@ fn find_or_build(
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
             handle
-                .state::<LocalHost>()
+                .state::<Hosts>()
                 .set_window_open(&closed_label, false);
             handle.state::<LogFollows>().stop(&closed_label);
         }
     });
-    app.state::<LocalHost>().set_window_open(label, true);
+    app.state::<Hosts>().set_window_open(label, true);
     Ok(window)
 }
 

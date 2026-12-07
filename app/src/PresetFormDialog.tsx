@@ -30,10 +30,12 @@ const ENV_ROWS = 4;
  * adds a new one).
  */
 export const PresetFormDialog = ({
+  hostId,
   original,
   definedNames,
   onClose,
 }: {
+  hostId: string;
   original: PresetDefinition | null;
   definedNames: string[];
   onClose: () => void;
@@ -46,15 +48,17 @@ export const PresetFormDialog = ({
     purpose="form"
     width={DIALOG_WIDTH}
   >
-    <PresetForm original={original} definedNames={definedNames} onClose={onClose} />
+    <PresetForm hostId={hostId} original={original} definedNames={definedNames} onClose={onClose} />
   </Dialog>
 );
 
 const PresetForm = ({
+  hostId,
   original,
   definedNames,
   onClose,
 }: {
+  hostId: string;
   original: PresetDefinition | null;
   definedNames: string[];
   onClose: () => void;
@@ -91,7 +95,7 @@ const PresetForm = ({
     setIsSaving(true);
     setFailure(null);
     try {
-      await savePreset(originalName, result.definition);
+      await savePreset(hostId, originalName, result.definition);
       showToast({ body: t('presetSaved', { name }), uniqueID: `preset-save-${name}` });
       onClose();
     } catch (error: unknown) {

@@ -11,7 +11,7 @@ import { TableWindow } from './TableWindow';
 
 const componentLocales: Record<Locale, string> = { en: 'en', ko: 'ko-KR' };
 
-export type AppView = { kind: 'popover' } | { kind: 'table' } | { kind: 'settings' } | { kind: 'log'; presetName: string };
+export type AppView = { kind: 'popover' } | { kind: 'table' } | { kind: 'settings' } | { kind: 'log'; hostId: string; presetName: string };
 
 export const App = ({ locale, view }: { locale: Locale; view: AppView }) => (
   <Theme theme={neutralTheme} mode="system">
@@ -34,6 +34,6 @@ const AppWindow = ({ view }: { view: AppView }) => {
     case 'settings':
       return <SettingsWindow />;
     case 'log':
-      return <LogWindow presetName={view.presetName} />;
+      return <LogWindow hostId={view.hostId} presetName={view.presetName} />;
   }
 };

@@ -8,30 +8,81 @@ use leftlit_core::protocol::{
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, Window};
 
-use crate::host::{HostView, LocalHost, LogEvent, RequestFailure};
+use crate::host::{HostEntry, LogEvent, RequestFailure};
+use crate::host_config::RemoteHostConfig;
+use crate::hosts::{self, HostChangeFailure, Hosts};
 use crate::log_follow::LogFollows;
-use crate::{login_item, popover, windows};
+use crate::{login_item, popover, remote_install, windows};
 
 const FALLBACK_LOCALE: &str = "en";
 
+const LOCAL_BROWSER_ADDRESS: &str = "localhost";
+
 #[tauri::command]
-pub fn host_view(host: State<'_, LocalHost>) -> HostView {
-    host.view()
+pub fn hosts_view(hosts: State<'_, Hosts>) -> Vec<HostEntry> {
+    hosts.entries()
 }
 
 #[tauri::command]
-pub fn refresh_host(host: State<'_, LocalHost>) {
-    host.refresh_now();
+pub fn refresh_host(hosts: State<'_, Hosts>, host_id: String) -> Result<(), RequestFailure> {
+    hosts.get(&host_id)?.refresh_now();
+    Ok(())
+}
+
+/// Adds a remote Host by its ssh alias; empty fields fall back to the alias and to the address
+/// ssh resolves it to.
+#[tauri::command]
+pub async fn add_remote_host(
+    hosts: State<'_, Hosts>,
+    alias: String,
+    name: String,
+    browser_address: String,
+) -> Result<(), HostChangeFailure> {
+    let alias = alias.trim().to_string();
+    // Checked before `ssh -G` sees it, so an alias can never act as an ssh option.
+    hosts::check_alias(&alias)?;
+    let name = non_empty(&name).unwrap_or(&alias).to_string();
+    let browser_address = match non_empty(&browser_address) {
+        Some(address) => address.to_string(),
+        None => remote_install::ssh_hostname(&alias)
+            .await
+            .unwrap_or_else(|| alias.clone()),
+    };
+    hosts.add_remote(RemoteHostConfig {
+        alias,
+        name,
+        browser_address,
+    })
+}
+
+#[tauri::command]
+pub fn remove_remote_host(
+    hosts: State<'_, Hosts>,
+    host_id: String,
+) -> Result<(), HostChangeFailure> {
+    hosts.remove_remote(&host_id)
+}
+
+#[tauri::command]
+pub fn reinstall_agent(hosts: State<'_, Hosts>, host_id: String) -> Result<(), RequestFailure> {
+    hosts.get(&host_id)?.request_reinstall();
+    Ok(())
+}
+
+fn non_empty(text: &str) -> Option<&str> {
+    Some(text.trim()).filter(|trimmed| !trimmed.is_empty())
 }
 
 /// Stops one Leftover; `started_at` comes from the sample the user saw, so a reused PID is refused.
 #[tauri::command]
 pub async fn stop_server(
-    host: State<'_, LocalHost>,
+    hosts: State<'_, Hosts>,
+    host_id: String,
     pid: u32,
     started_at: u64,
 ) -> Result<Stopped, RequestFailure> {
-    match host
+    match hosts
+        .get(&host_id)?
         .change(Request::Stop(StopRequest { pid, started_at }))
         .await?
     {
@@ -43,7 +94,8 @@ pub async fn stop_server(
 /// Declines with the port conflicts unless `is_port_conflict_accepted`, so the UI can warn first.
 #[tauri::command]
 pub async fn start_preset(
-    host: State<'_, LocalHost>,
+    hosts: State<'_, Hosts>,
+    host_id: String,
     name: String,
     is_port_conflict_accepted: bool,
 ) -> Result<PresetStartResult, RequestFailure> {
@@ -51,12 +103,18 @@ pub async fn start_preset(
         name,
         is_port_conflict_accepted,
     };
-    expect_start_result(host.change(Request::PresetStart(request)).await?)
+    expect_start_result(
+        hosts
+            .get(&host_id)?
+            .change(Request::PresetStart(request))
+            .await?,
+    )
 }
 
 #[tauri::command]
 pub async fn restart_preset(
-    host: State<'_, LocalHost>,
+    hosts: State<'_, Hosts>,
+    host_id: String,
     name: String,
     is_port_conflict_accepted: bool,
 ) -> Result<PresetStartResult, RequestFailure> {
@@ -64,15 +122,22 @@ pub async fn restart_preset(
         name,
         is_port_conflict_accepted,
     };
-    expect_start_result(host.change(Request::PresetRestart(request)).await?)
+    expect_start_result(
+        hosts
+            .get(&host_id)?
+            .change(Request::PresetRestart(request))
+            .await?,
+    )
 }
 
 #[tauri::command]
 pub async fn stop_preset(
-    host: State<'_, LocalHost>,
+    hosts: State<'_, Hosts>,
+    host_id: String,
     name: String,
 ) -> Result<PresetStopped, RequestFailure> {
-    match host
+    match hosts
+        .get(&host_id)?
         .change(Request::PresetStop(PresetName { name }))
         .await?
     {
@@ -84,7 +149,8 @@ pub async fn stop_preset(
 /// `original_name` is the Preset being edited, which may be renamed; `None` adds one.
 #[tauri::command]
 pub async fn save_preset(
-    host: State<'_, LocalHost>,
+    hosts: State<'_, Hosts>,
+    host_id: String,
     original_name: Option<String>,
     definition: PresetDefinition,
 ) -> Result<(), RequestFailure> {
@@ -92,15 +158,24 @@ pub async fn save_preset(
         original_name,
         definition,
     };
-    match host.change(Request::PresetPut(request)).await? {
+    match hosts
+        .get(&host_id)?
+        .change(Request::PresetPut(request))
+        .await?
+    {
         Reply::PresetSaved(_) => Ok(()),
         other => Err(RequestFailure::unexpected(&other)),
     }
 }
 
 #[tauri::command]
-pub async fn delete_preset(host: State<'_, LocalHost>, name: String) -> Result<(), RequestFailure> {
-    match host
+pub async fn delete_preset(
+    hosts: State<'_, Hosts>,
+    host_id: String,
+    name: String,
+) -> Result<(), RequestFailure> {
+    match hosts
+        .get(&host_id)?
         .change(Request::PresetDelete(PresetName { name }))
         .await?
     {
@@ -114,14 +189,15 @@ pub async fn delete_preset(host: State<'_, LocalHost>, name: String) -> Result<(
 #[tauri::command]
 pub async fn follow_log(
     window: Window,
-    host: State<'_, LocalHost>,
+    hosts: State<'_, Hosts>,
+    host_id: String,
     follows: State<'_, LogFollows>,
     name: String,
     lines: u32,
     on_event: Channel<LogEvent>,
 ) -> Result<(), RequestFailure> {
     let ticket = follows.begin(window.label());
-    let (stream, first) = host.open_log(name, lines).await?;
+    let (stream, first) = hosts.get(&host_id)?.open_log(name, lines).await?;
     on_event
         .send(LogEvent::Lines(first))
         .map_err(|error| RequestFailure {
@@ -141,10 +217,15 @@ pub fn unfollow_log(window: Window, follows: State<'_, LogFollows>) {
 /// Lists what a Sweep would stop and the memory it frees; stops nothing.
 #[tauri::command]
 pub async fn plan_sweep(
-    host: State<'_, LocalHost>,
+    hosts: State<'_, Hosts>,
+    host_id: String,
     selection: SweepSelection,
 ) -> Result<SweepPlan, RequestFailure> {
-    match host.change(Request::SweepPlan(selection)).await? {
+    match hosts
+        .get(&host_id)?
+        .change(Request::SweepPlan(selection))
+        .await?
+    {
         Reply::SweepPlanned(plan) => Ok(plan),
         other => Err(RequestFailure::unexpected(&other)),
     }
@@ -153,10 +234,12 @@ pub async fn plan_sweep(
 /// Stops the targets the user confirmed from a plan.
 #[tauri::command]
 pub async fn sweep(
-    host: State<'_, LocalHost>,
+    hosts: State<'_, Hosts>,
+    host_id: String,
     targets: Vec<StopRequest>,
 ) -> Result<SweepResult, RequestFailure> {
-    match host
+    match hosts
+        .get(&host_id)?
         .change(Request::Sweep(SweepRequest { targets }))
         .await?
     {
@@ -177,8 +260,9 @@ pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_log_window(app: AppHandle, name: String) -> Result<(), String> {
-    windows::open_log(&app, &name).map_err(|error| format!("cannot open the log window: {error}"))
+pub fn open_log_window(app: AppHandle, host_id: String, name: String) -> Result<(), String> {
+    windows::open_log(&app, &host_id, &name)
+        .map_err(|error| format!("cannot open the log window: {error}"))
 }
 
 #[tauri::command]
@@ -215,10 +299,16 @@ fn expect_start_result(reply: Reply) -> Result<PresetStartResult, RequestFailure
     }
 }
 
-/// Opens a server of this Mac in the default browser.
+/// Opens a server in the default browser at its Host's address, so `localhost` never points at
+/// the wrong machine.
 #[tauri::command]
-pub fn open_port(port: u16) -> Result<(), String> {
-    let url = format!("http://localhost:{port}");
+pub fn open_port(hosts: State<'_, Hosts>, host_id: String, port: u16) -> Result<(), String> {
+    let host = hosts.get(&host_id).map_err(|failure| failure.detail)?;
+    let address = match &host.remote {
+        Some(remote) => remote.browser_address.clone(),
+        None => LOCAL_BROWSER_ADDRESS.to_string(),
+    };
+    let url = format!("http://{address}:{port}");
     let status = Command::new("open")
         .arg(&url)
         .status()

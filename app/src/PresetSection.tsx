@@ -10,6 +10,7 @@ import { Token } from '@astryxdesign/core/Token';
 import { useState } from 'react';
 import { openLogWindow, openPort, restartPreset, startPreset, stopPreset } from './agent';
 import { formatBytes, shortenPath } from './format';
+import { browserAddress, useScopedHost } from './hostScope';
 import { useLocale, useTranslate } from './i18n';
 import type { PortConflict } from './protocol/PortConflict';
 import type { PresetStartResult } from './protocol/PresetStartResult';
@@ -37,6 +38,7 @@ const PresetRow = ({ preset, home }: { preset: PresetView; home: string }) => {
   const t = useTranslate();
   const locale = useLocale();
   const showToast = useToast();
+  const host = useScopedHost();
   const [conflicts, setConflicts] = useState<PortConflict[]>([]);
   const { name, command, cwd } = preset.definition;
   const isLive = preset.pid !== null;
@@ -52,10 +54,10 @@ const PresetRow = ({ preset, home }: { preset: PresetView; home: string }) => {
   const toggle = async (isOn: boolean) => {
     try {
       if (isOn) {
-        applyStartResult(await startPreset(name, false));
+        applyStartResult(await startPreset(host.id, name, false));
       } else {
         setConflicts([]);
-        await stopPreset(name);
+        await stopPreset(host.id, name);
       }
     } catch (error: unknown) {
       showFailure(isOn ? 'Starting' : 'Stopping', error);
@@ -64,7 +66,7 @@ const PresetRow = ({ preset, home }: { preset: PresetView; home: string }) => {
 
   const restart = async () => {
     try {
-      applyStartResult(await restartPreset(name, false));
+      applyStartResult(await restartPreset(host.id, name, false));
     } catch (error: unknown) {
       showFailure('Restarting', error);
     }
@@ -72,13 +74,13 @@ const PresetRow = ({ preset, home }: { preset: PresetView; home: string }) => {
 
   const startAnyway = async () => {
     try {
-      applyStartResult(await startPreset(name, true));
+      applyStartResult(await startPreset(host.id, name, true));
     } catch (error: unknown) {
       showFailure('Starting', error);
     }
   };
 
-  const showLog = () => void openLogWindow(name).catch((error: unknown) => console.error('Opening the log window failed:', error));
+  const showLog = () => void openLogWindow(host.id, name).catch((error: unknown) => console.error('Opening the log window failed:', error));
 
   return (
     <Item
@@ -121,8 +123,8 @@ const PresetRow = ({ preset, home }: { preset: PresetView; home: string }) => {
               size="sm"
               color={preset.ports.includes(port) ? 'blue' : 'gray'}
               label={`:${port}`}
-              description={t('openInBrowser', { port })}
-              onClick={() => void openPort(port).catch((error: unknown) => console.error('Opening the port failed:', error))}
+              description={t('openInBrowser', { address: browserAddress(host), port })}
+              onClick={() => void openPort(host.id, port).catch((error: unknown) => console.error('Opening the port failed:', error))}
             />
           ))}
           <Button variant="ghost" size="sm" label={t('presetLogs')} onClick={showLog} />

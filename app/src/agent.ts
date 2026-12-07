@@ -1,5 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
-import type { HostView } from './host/HostView';
+import type { HostEntry } from './host/HostEntry';
 import type { LogEvent } from './host/LogEvent';
 import type { PresetDefinition } from './protocol/PresetDefinition';
 import type { PresetStartResult } from './protocol/PresetStartResult';
@@ -10,37 +10,43 @@ import type { SweepPlan } from './protocol/SweepPlan';
 import type { SweepResult } from './protocol/SweepResult';
 import type { SweepSelection } from './protocol/SweepSelection';
 
-export const fetchHostView = () => invoke<HostView>('host_view');
-export const refreshHost = () => invoke<void>('refresh_host');
+export const fetchHostsView = () => invoke<HostEntry[]>('hosts_view');
+export const refreshHost = (hostId: string) => invoke<void>('refresh_host', { hostId });
+/** Empty `name` and `browserAddress` fall back to the alias and the address ssh resolves it to. Rejects with a `HostChangeFailure`. */
+export const addRemoteHost = (alias: string, name: string, browserAddress: string) =>
+  invoke<void>('add_remote_host', { alias, name, browserAddress });
+/** Rejects with a `HostChangeFailure`. */
+export const removeRemoteHost = (hostId: string) => invoke<void>('remove_remote_host', { hostId });
+export const reinstallAgent = (hostId: string) => invoke<void>('reinstall_agent', { hostId });
 /** These reject with a `RequestFailure`. */
-export const stopServer = (pid: number, startedAt: number) => invoke<Stopped>('stop_server', { pid, startedAt });
-export const startPreset = (name: string, isPortConflictAccepted: boolean) =>
-  invoke<PresetStartResult>('start_preset', { name, isPortConflictAccepted });
-export const restartPreset = (name: string, isPortConflictAccepted: boolean) =>
-  invoke<PresetStartResult>('restart_preset', { name, isPortConflictAccepted });
-export const stopPreset = (name: string) => invoke<PresetStopped>('stop_preset', { name });
+export const stopServer = (hostId: string, pid: number, startedAt: number) => invoke<Stopped>('stop_server', { hostId, pid, startedAt });
+export const startPreset = (hostId: string, name: string, isPortConflictAccepted: boolean) =>
+  invoke<PresetStartResult>('start_preset', { hostId, name, isPortConflictAccepted });
+export const restartPreset = (hostId: string, name: string, isPortConflictAccepted: boolean) =>
+  invoke<PresetStartResult>('restart_preset', { hostId, name, isPortConflictAccepted });
+export const stopPreset = (hostId: string, name: string) => invoke<PresetStopped>('stop_preset', { hostId, name });
 /** `originalName` is the Preset being edited (it may be renamed); `null` adds a new one. */
-export const savePreset = (originalName: string | null, definition: PresetDefinition) =>
-  invoke<void>('save_preset', { originalName, definition });
-export const deletePreset = (name: string) => invoke<void>('delete_preset', { name });
-export const planSweep = (selection: SweepSelection) => invoke<SweepPlan>('plan_sweep', { selection });
-export const sweep = (targets: StopRequest[]) => invoke<SweepResult>('sweep', { targets });
+export const savePreset = (hostId: string, originalName: string | null, definition: PresetDefinition) =>
+  invoke<void>('save_preset', { hostId, originalName, definition });
+export const deletePreset = (hostId: string, name: string) => invoke<void>('delete_preset', { hostId, name });
+export const planSweep = (hostId: string, selection: SweepSelection) => invoke<SweepPlan>('plan_sweep', { hostId, selection });
+export const sweep = (hostId: string, targets: StopRequest[]) => invoke<SweepResult>('sweep', { hostId, targets });
 /**
  * Sends the last `lines` lines, then every new batch, to `onEvent` until `unfollowLog` or the window closes.
  * One follow per window: a new call replaces the previous one. Rejects with a `RequestFailure` when the
  * stream cannot start.
  */
-export const followLog = (name: string, lines: number, onEvent: (event: LogEvent) => void) => {
+export const followLog = (hostId: string, name: string, lines: number, onEvent: (event: LogEvent) => void) => {
   const channel = new Channel<LogEvent>();
   channel.onmessage = onEvent;
-  return invoke<void>('follow_log', { name, lines, onEvent: channel });
+  return invoke<void>('follow_log', { hostId, name, lines, onEvent: channel });
 };
 export const unfollowLog = () => invoke<void>('unfollow_log');
 export const openTableWindow = () => invoke<void>('open_table_window');
 export const openSettingsWindow = () => invoke<void>('open_settings_window');
-export const openLogWindow = (name: string) => invoke<void>('open_log_window', { name });
+export const openLogWindow = (hostId: string, name: string) => invoke<void>('open_log_window', { hostId, name });
 export const backToPopover = () => invoke<void>('back_to_popover');
-export const openPort = (port: number) => invoke<void>('open_port', { port });
+export const openPort = (hostId: string, port: number) => invoke<void>('open_port', { hostId, port });
 export const fetchSystemLocale = () => invoke<string>('system_locale');
 export const fetchLoginItemEnabled = () => invoke<boolean>('login_item_enabled');
 export const setLoginItemEnabled = (isEnabled: boolean) => invoke<void>('set_login_item_enabled', { isEnabled });

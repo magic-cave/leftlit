@@ -3,24 +3,39 @@
 mod agent_client;
 mod commands;
 mod host;
+mod host_config;
+mod hosts;
 mod launch_agent;
 mod log_follow;
 mod login_item;
 mod popover;
+mod remote_install;
+mod transport;
 mod windows;
 
-use leftlit_core::paths;
-use tauri::Manager;
+use std::sync::Arc;
 
-use crate::host::LocalHost;
+use leftlit_core::paths;
+use tauri::path::BaseDirectory;
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::host::{AgentSetup, HOSTS_VIEW_EVENT, Host, LOCAL_HOST_ID};
+use crate::hosts::Hosts;
 use crate::log_follow::LogFollows;
+use crate::transport::LocalSocket;
+
+// Constraint: matches the target folder of bundle.resources in tauri.conf.json.
+const LINUX_AGENTS_RESOURCE: &str = "linux-agents";
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_nspanel::init())
         .invoke_handler(tauri::generate_handler![
-            commands::host_view,
+            commands::hosts_view,
             commands::refresh_host,
+            commands::add_remote_host,
+            commands::remove_remote_host,
+            commands::reinstall_agent,
             commands::stop_server,
             commands::start_preset,
             commands::restart_preset,
@@ -51,12 +66,44 @@ fn main() {
                     eprintln!("leftlit: registering the Agent failed: {error}");
                     error.to_string()
                 });
-            app.manage(LocalHost::new(paths::socket_path(&state_dir), registration));
+            let local = Host::new(
+                LOCAL_HOST_ID.to_string(),
+                None,
+                Box::new(LocalSocket {
+                    socket: paths::socket_path(&state_dir),
+                }),
+                AgentSetup::LaunchAgent { registration },
+            );
+            let linux_agents_dir = app
+                .path()
+                .resolve(LINUX_AGENTS_RESOURCE, BaseDirectory::Resource)?;
+            let config_path = hosts::config_path(&app.path().app_config_dir()?);
+            let publisher = app.handle().clone();
+            let hosts = Hosts::start(
+                local,
+                config_path,
+                linux_agents_dir,
+                Arc::new(move |_| publish(&publisher)),
+            );
+            app.manage(hosts);
             app.manage(LogFollows::default());
             popover::install(app.handle())?;
-            host::start_polling(app.handle().clone());
+            publish(app.handle());
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("Leftlit failed to start");
+}
+
+/// Sends every Host's view to the UI and the server count to the menu bar.
+fn publish(app: &AppHandle) {
+    // Polling starts before the registry is managed; the setup publishes once it is.
+    let Some(hosts) = app.try_state::<Hosts>() else {
+        return;
+    };
+    let entries = hosts.entries();
+    popover::show_server_count(app, hosts::server_count(&entries));
+    if let Err(error) = app.emit(HOSTS_VIEW_EVENT, &entries) {
+        eprintln!("leftlit: sending the Host views to the UI failed: {error}");
+    }
 }

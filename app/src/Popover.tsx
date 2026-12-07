@@ -8,26 +8,36 @@ import { HostSection } from './HostSection';
 import { useTranslate } from './i18n';
 import { MemorySummaryBar } from './MemorySummaryBar';
 import type { MemorySummary } from './protocol/MemorySummary';
-import { useHostView } from './useHostView';
+import { useHosts } from './useHosts';
 
 const EMPTY_SUMMARY: MemorySummary = { server_count: 0, preset_bytes: 0, leftover_bytes: 0, duplicate_bytes: 0 };
 
+const addSummaries = (total: MemorySummary, each: MemorySummary): MemorySummary => ({
+  server_count: total.server_count + each.server_count,
+  preset_bytes: total.preset_bytes + each.preset_bytes,
+  leftover_bytes: total.leftover_bytes + each.leftover_bytes,
+  duplicate_bytes: total.duplicate_bytes + each.duplicate_bytes,
+});
+
 export const Popover = () => {
   const t = useTranslate();
-  const view = useHostView();
+  const hosts = useHosts();
   const [isShowingAll, setIsShowingAll] = useState(false);
-  const isConnected = view.status === 'connected';
+  const summaries = hosts.flatMap((host) => (host.view.status === 'connected' ? [host.view.snapshot.summary] : []));
+  const summary = summaries.reduce(addSummaries, EMPTY_SUMMARY);
 
   return (
     <Layout
       header={
         <LayoutHeader padding={0}>
-          <MemorySummaryBar summary={isConnected ? view.snapshot.summary : EMPTY_SUMMARY} hostCount={isConnected ? 1 : 0} />
+          <MemorySummaryBar summary={summary} hostCount={summaries.length} />
         </LayoutHeader>
       }
       content={
         <LayoutContent isScrollable padding={0}>
-          <HostSection view={view} isShowingAll={isShowingAll} />
+          {hosts.map((host) => (
+            <HostSection key={host.id} host={host} isShowingAll={isShowingAll} />
+          ))}
         </LayoutContent>
       }
       footer={

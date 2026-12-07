@@ -14,7 +14,7 @@ import type { LogLines } from './protocol/LogLines';
 import type { ProtocolErrorCode } from './protocol/ProtocolErrorCode';
 import { PresetStateToken } from './PresetStateToken';
 import { logFailure, reasonFor } from './requestFailure';
-import { useHostView } from './useHostView';
+import { useHost } from './useHosts';
 
 // Goal: a scroll this close to the end still counts as following the newest lines.
 const BOTTOM_TOLERANCE_PIXELS = 24;
@@ -29,12 +29,12 @@ type LogSegment = { id: number; isNewRun: boolean; lines: string[] };
 // unfollow (React's StrictMode remount, a retry) never cancels the stream that replaced it.
 let lastUnfollow: Promise<void> = Promise.resolve();
 
-export const LogWindow = ({ presetName }: { presetName: string }) => {
-  const view = useHostView();
+export const LogWindow = ({ hostId, presetName }: { hostId: string; presetName: string }) => {
+  const view = useHost(hostId)?.view;
   const [attempt, setAttempt] = useState(0);
-  const { segments, status } = useLogFollow({ presetName, attempt });
+  const { segments, status } = useLogFollow({ hostId, presetName, attempt });
   const scrollRef = useStickToBottom(segments);
-  const preset = view.status === 'connected' ? view.snapshot.presets.find((each) => each.definition.name === presetName) : undefined;
+  const preset = view?.status === 'connected' ? view.snapshot.presets.find((each) => each.definition.name === presetName) : undefined;
   const retry = () => setAttempt((current) => current + 1);
 
   return (
@@ -59,7 +59,7 @@ export const LogWindow = ({ presetName }: { presetName: string }) => {
   );
 };
 
-const useLogFollow = ({ presetName, attempt }: { presetName: string; attempt: number }) => {
+const useLogFollow = ({ hostId, presetName, attempt }: { hostId: string; presetName: string; attempt: number }) => {
   const [segments, setSegments] = useState<LogSegment[]>([]);
   const [status, setStatus] = useState<FollowStatus>({ kind: 'loading' });
 
@@ -82,7 +82,7 @@ const useLogFollow = ({ presetName, attempt }: { presetName: string; attempt: nu
     };
 
     lastUnfollow
-      .then(() => (isActive ? followLog(presetName, INITIAL_LINES, receive) : undefined))
+      .then(() => (isActive ? followLog(hostId, presetName, INITIAL_LINES, receive) : undefined))
       .catch((error: unknown) => {
         const { code } = logFailure(`Following the log of Preset ${presetName}`, error);
         if (isActive) setStatus({ kind: 'failed', code });
@@ -92,7 +92,7 @@ const useLogFollow = ({ presetName, attempt }: { presetName: string; attempt: nu
       isActive = false;
       lastUnfollow = unfollowLog().catch((error: unknown) => console.error('Unfollowing the log failed:', error));
     };
-  }, [presetName, attempt]);
+  }, [hostId, presetName, attempt]);
 
   return { segments, status };
 };

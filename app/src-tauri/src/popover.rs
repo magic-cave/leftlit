@@ -7,7 +7,7 @@ use std::error::Error;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::host::LocalHost;
+use crate::hosts::Hosts;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, PhysicalPosition, Rect, WebviewWindow};
 use tauri_nspanel::{
@@ -126,7 +126,7 @@ fn show_under(app: &AppHandle, icon: Rect) {
         eprintln!("leftlit: placing the popover failed: {error}");
     }
     panel.show_and_make_key();
-    app.state::<LocalHost>().set_popover_open(true);
+    app.state::<Hosts>().set_popover_open(true);
 }
 
 pub fn hide_popover(app: &AppHandle) {
@@ -137,7 +137,7 @@ fn hide(app: &AppHandle) {
     if let Ok(panel) = app.get_webview_panel(POPOVER_LABEL) {
         panel.hide();
     }
-    app.state::<LocalHost>().set_popover_open(false);
+    app.state::<Hosts>().set_popover_open(false);
     if let Ok(mut hidden_at) = app.state::<LastHidden>().0.lock() {
         *hidden_at = Some(Instant::now());
     }

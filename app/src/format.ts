@@ -27,6 +27,13 @@ export const formatUptime = (t: Translate, seconds: number): string => {
   return t('uptimeUnderMinute');
 };
 
+/** The time alone when it was today, the date and time otherwise. */
+export const formatLastSeen = (locale: Locale, epochMs: number): string => {
+  const seen = new Date(epochMs);
+  const isToday = seen.toDateString() === new Date().toDateString();
+  return new Intl.DateTimeFormat(locale, isToday ? { timeStyle: 'short' } : { dateStyle: 'short', timeStyle: 'short' }).format(seen);
+};
+
 /** `/Users/me/dev/web` → `~/dev/web`, so the project reads at a glance. */
 export const shortenPath = (path: string, home: string): string =>
   home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path;

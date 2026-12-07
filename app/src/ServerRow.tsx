@@ -5,6 +5,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
 import { openPort } from './agent';
 import { formatBytes, formatUptime, serverTitle, shortenPath } from './format';
+import { browserAddress, useScopedHost } from './hostScope';
 import { useLocale, useTranslate } from './i18n';
 import type { Server } from './protocol/Server';
 import { StopButton } from './StopButton';
@@ -14,6 +15,7 @@ const MILLISECONDS_PER_SECOND = 1000;
 export const ServerRow = ({ server, home, sampledAtMs }: { server: Server; home: string; sampledAtMs: number }) => {
   const t = useTranslate();
   const locale = useLocale();
+  const host = useScopedHost();
   const cwd = server.cwd ? shortenPath(server.cwd, home) : null;
   const title = serverTitle(server);
   const isStoppable = server.role === 'leftover' && server.is_stoppable;
@@ -65,8 +67,8 @@ export const ServerRow = ({ server, home, sampledAtMs }: { server: Server; home:
               size="sm"
               color="blue"
               label={`:${port}`}
-              description={t('openInBrowser', { port })}
-              onClick={() => void openPort(port).catch((error: unknown) => console.error('Opening the port failed:', error))}
+              description={t('openInBrowser', { address: browserAddress(host), port })}
+              onClick={() => void openPort(host.id, port).catch((error: unknown) => console.error('Opening the port failed:', error))}
             />
           ))}
           <Button variant="ghost" size="sm" label={t('copy')} onClick={copyDetails} />

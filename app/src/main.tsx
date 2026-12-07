@@ -14,7 +14,7 @@ const readLocale = () =>
     return navigator.language;
   });
 
-// Constraint: the window labels and the log window's `?preset=` match the windows src-tauri opens.
+// Constraint: the window labels and the log window's `?host=&preset=` match the windows src-tauri opens.
 const readView = (): AppView => {
   switch (getCurrentWindow().label) {
     case 'table':
@@ -22,16 +22,18 @@ const readView = (): AppView => {
     case 'settings':
       return { kind: 'settings' };
     case 'log':
-      return { kind: 'log', presetName: readLogPresetName() };
+      return { kind: 'log', ...readLogTarget() };
     default:
       return { kind: 'popover' };
   }
 };
 
-const readLogPresetName = (): string => {
-  const presetName = new URLSearchParams(window.location.search).get('preset');
-  if (!presetName) throw new Error('The log window URL is missing ?preset=<name>');
-  return presetName;
+const readLogTarget = (): { hostId: string; presetName: string } => {
+  const query = new URLSearchParams(window.location.search);
+  const hostId = query.get('host');
+  const presetName = query.get('preset');
+  if (!hostId || !presetName) throw new Error('The log window URL is missing ?host=<id>&preset=<name>');
+  return { hostId, presetName };
 };
 
 const view = readView();

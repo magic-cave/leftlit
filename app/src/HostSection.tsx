@@ -1,3 +1,4 @@
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -9,7 +10,8 @@ import { Text } from '@astryxdesign/core/Text';
 import type { ReactNode } from 'react';
 import { refreshHost } from './agent';
 import { folderName, formatBytes } from './format';
-import type { HostView } from './host/HostView';
+import type { HostEntry } from './host/HostEntry';
+import { HostScope, hostName, lastSeenText } from './hostScope';
 import { useLocale, useTranslate } from './i18n';
 import type { DuplicateGroup } from './protocol/DuplicateGroup';
 import type { Server } from './protocol/Server';
@@ -19,29 +21,61 @@ import { ServerRow } from './ServerRow';
 import { useSweep } from './SweepDialog';
 import type { SweepSelection } from './protocol/SweepSelection';
 
-export const HostSection = ({ view, isShowingAll }: { view: HostView; isShowingAll: boolean }) => {
+export const HostSection = ({ host, isShowingAll }: { host: HostEntry; isShowingAll: boolean }) => {
   const t = useTranslate();
   // Lives above the server list so a running Sweep keeps its sheet when the list changes.
   const { begin: beginSweep, dialog: sweepDialog } = useSweep();
-  return (
-    <Section padding={3} dividers={['bottom']}>
-      <Stack gap={2}>
-        <Stack direction="horizontal" gap={2} vAlign="center">
-          <Heading level={5}>{t('hostThisMac')}</Heading>
-          <HostStatus view={view} />
-        </Stack>
+  const { view } = host;
+  const name = hostName(t, host);
+  // An unreachable remote Host takes one line, so it never pushes the others down.
+  if (view.status === 'unreachable' && host.remote) {
+    return (
+      <Section padding={3} dividers={['bottom']}>
         {sweepDialog}
-        {view.status === 'connected' && <HostServers snapshot={view.snapshot} isShowingAll={isShowingAll} onSweep={beginSweep} />}
-      </Stack>
-    </Section>
+        <Stack direction="horizontal" gap={2} vAlign="center">
+          <Heading level={5}>{name}</Heading>
+          <HostStatus host={host} />
+        </Stack>
+      </Section>
+    );
+  }
+  return (
+    <HostScope host={host}>
+      <Section padding={3} dividers={['bottom']}>
+        <Stack gap={2}>
+          <Stack direction="horizontal" gap={2} vAlign="center">
+            <Heading level={5}>{name}</Heading>
+            <HostStatus host={host} />
+          </Stack>
+          {host.linger_command && <LingerBanner hostName={name} command={host.linger_command} />}
+          {sweepDialog}
+          {view.status === 'connected' && (
+            <HostServers
+              snapshot={view.snapshot}
+              isShowingAll={isShowingAll}
+              onSweep={(selection) => beginSweep([{ hostId: host.id, hostName: name, selection }])}
+            />
+          )}
+        </Stack>
+      </Section>
+    </HostScope>
   );
 };
 
-const HostStatus = ({ view }: { view: HostView }) => {
+export const LingerBanner = ({ hostName: name, command }: { hostName: string; command: string }) => {
   const t = useTranslate();
+  return <Banner status="warning" title={t('lingerWarning', { name })} description={t('lingerHint', { command })} />;
+};
+
+export const HostStatus = ({ host }: { host: HostEntry }) => {
+  const t = useTranslate();
+  const locale = useLocale();
+  const { view } = host;
   switch (view.status) {
     case 'connecting':
       return <Spinner size="sm" label={t('agentConnecting')} />;
+    case 'installing':
+      return <Spinner size="sm" label={t('hostInstalling')} />;
     case 'connected':
       return (
         <Stack gap={0.5}>
@@ -62,9 +96,14 @@ const HostStatus = ({ view }: { view: HostView }) => {
       return (
         <Stack direction="horizontal" gap={2} vAlign="center">
           <Text type="supporting" color="secondary" maxLines={2} hasTruncateTooltip>
-            {t('agentUnreachableDetail', { detail: view.detail })}
+            {host.remote ? `${lastSeenText(t, locale, host)} — ${view.detail}` : t('agentUnreachableDetail', { detail: view.detail })}
           </Text>
-          <Button variant="secondary" size="sm" label={t('retry')} onClick={() => void refreshHost()} />
+          <Button
+            variant="secondary"
+            size="sm"
+            label={t('retry')}
+            onClick={() => void refreshHost(host.id).catch((error: unknown) => console.error('Refreshing the Host failed:', error))}
+          />
         </Stack>
       );
   }

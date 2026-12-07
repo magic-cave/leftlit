@@ -5,4 +5,4 @@ import type { Snapshot } from "../protocol/Snapshot";
 /**
  * What the popover shows for one Host.
  */
-export type HostView = { "status": "connecting" } | { "status": "connected", hello: AgentHello, snapshot: Snapshot, } | { "status": "unreachable", detail: string, };
+export type HostView = { "status": "connecting" } | { "status": "installing" } | { "status": "connected", hello: AgentHello, snapshot: Snapshot, } | { "status": "unreachable", detail: string, };

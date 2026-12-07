@@ -1,3 +1,4 @@
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Item } from '@astryxdesign/core/Item';
@@ -14,54 +15,90 @@ import type { SweepResult } from './protocol/SweepResult';
 import type { SweepSelection } from './protocol/SweepSelection';
 import { describeFailure, reasonFor } from './requestFailure';
 
+/** One Host's part of a Sweep: what to plan there, and the name its targets are listed under. */
+export type HostSweep = { hostId: string; hostName: string; selection: SweepSelection };
+type HostPlan = { hostId: string; hostName: string; plan: SweepPlan };
+type HostOutcome = HostPlan & { result: SweepResult };
+/** A Host whose part could not be planned or run; the other Hosts go on without it. */
+type HostFailure = { hostName: string; reason: string };
+
 type Phase =
   | { kind: 'closed' }
   | { kind: 'planning' }
-  | { kind: 'confirm'; plan: SweepPlan }
-  | { kind: 'running'; plan: SweepPlan }
-  | { kind: 'done'; plan: SweepPlan; result: SweepResult }
+  | { kind: 'confirm'; plans: HostPlan[]; skipped: HostFailure[] }
+  | { kind: 'running'; plans: HostPlan[]; skipped: HostFailure[] }
+  | { kind: 'done'; outcomes: HostOutcome[]; hostFailures: HostFailure[] }
   | { kind: 'failed'; reason: string };
+
+/** Splits settled per-Host requests into what came back and which Hosts failed, logging why. */
+const partition = <T,>(
+  settled: PromiseSettledResult<T>[],
+  hostNames: string[],
+  describe: (error: unknown) => string,
+): { values: T[]; failures: HostFailure[] } => {
+  const values: T[] = [];
+  const failures: HostFailure[] = [];
+  settled.forEach((each, index) => {
+    if (each.status === 'fulfilled') values.push(each.value);
+    else failures.push({ hostName: hostNames[index] ?? '', reason: describe(each.reason) });
+  });
+  return { values, failures };
+};
 
 const DIALOG_WIDTH = 360;
 
+const totalTargets = (plans: HostPlan[]) => plans.reduce((total, { plan }) => total + plan.targets.length, 0);
+const totalFreed = (plans: HostPlan[]) => plans.reduce((total, { plan }) => total + plan.freed_memory_bytes, 0);
 
 /**
- * A Sweep in three steps: plan, confirm in a sheet, then the outcome; cancelling stops nothing.
- * `onSwept` runs once a confirmed Sweep has finished.
+ * A Sweep in three steps: plan on every Host involved, confirm in one sheet, then the outcome;
+ * cancelling stops nothing. `onSwept` runs once a confirmed Sweep has finished.
  */
-export const useSweep = ({ onSwept }: { onSwept?: () => void } = {}): { begin: (selection: SweepSelection) => void; dialog: ReactNode } => {
+export const useSweep = ({ onSwept }: { onSwept?: () => void } = {}): { begin: (sweeps: HostSweep[]) => void; dialog: ReactNode } => {
   const t = useTranslate();
   const [phase, setPhase] = useState<Phase>({ kind: 'closed' });
   // Goal: a plan that arrives after the sheet was closed, or after a newer request, is ignored.
   const latestRequest = useRef(0);
 
-  const begin = (selection: SweepSelection) => {
+  const begin = (sweeps: HostSweep[]) => {
     const request = ++latestRequest.current;
     const isCurrent = () => request === latestRequest.current;
     setPhase({ kind: 'planning' });
-    planSweep(selection)
-      .then((plan) => {
-        if (isCurrent()) setPhase({ kind: 'confirm', plan });
-      })
-      .catch((error: unknown) => {
-        const reason = describeFailure(t, 'Planning a Sweep', error);
-        if (isCurrent()) setPhase({ kind: 'failed', reason });
-      });
+    void Promise.allSettled(
+      sweeps.map(async ({ hostId, hostName, selection }) => ({ hostId, hostName, plan: await planSweep(hostId, selection) })),
+    ).then((settled) => {
+      const { values: plans, failures } = partition(
+        settled,
+        sweeps.map((each) => each.hostName),
+        (error) => describeFailure(t, 'Planning a Sweep', error),
+      );
+      if (!isCurrent()) return;
+      const [onlyFailure] = failures;
+      if (plans.length === 0 && onlyFailure) setPhase({ kind: 'failed', reason: onlyFailure.reason });
+      else setPhase({ kind: 'confirm', plans: plans.filter(({ plan }) => plan.targets.length > 0), skipped: failures });
+    });
   };
 
-  const confirm = (plan: SweepPlan) => {
+  const confirm = (plans: HostPlan[], skipped: HostFailure[]) => {
     const request = ++latestRequest.current;
-    setPhase({ kind: 'running', plan });
-    sweep(plan.targets.map((server) => ({ pid: server.pid, started_at: server.started_at })))
-      .then((result) => {
-        for (const failure of result.failed) console.error(`Sweeping PID ${failure.pid} failed:`, failure.error);
-        onSwept?.();
-        if (request === latestRequest.current) setPhase({ kind: 'done', plan, result });
-      })
-      .catch((error: unknown) => {
-        const reason = describeFailure(t, 'Sweeping', error);
-        if (request === latestRequest.current) setPhase({ kind: 'failed', reason });
-      });
+    setPhase({ kind: 'running', plans, skipped });
+    void Promise.allSettled(
+      plans.map(async (hostPlan) => {
+        const targets = hostPlan.plan.targets.map((server) => ({ pid: server.pid, started_at: server.started_at }));
+        return { ...hostPlan, result: await sweep(hostPlan.hostId, targets) };
+      }),
+    ).then((settled) => {
+      const { values: outcomes, failures } = partition(
+        settled,
+        plans.map((each) => each.hostName),
+        (error) => describeFailure(t, 'Sweeping', error),
+      );
+      for (const { hostName, result } of outcomes) {
+        for (const failure of result.failed) console.error(`Sweeping PID ${failure.pid} on ${hostName} failed:`, failure.error);
+      }
+      if (outcomes.length > 0) onSwept?.();
+      if (request === latestRequest.current) setPhase({ kind: 'done', outcomes, hostFailures: [...skipped, ...failures] });
+    });
   };
 
   const close = () => {
@@ -84,7 +121,15 @@ export const useSweep = ({ onSwept }: { onSwept?: () => void } = {}): { begin: (
   return { begin, dialog };
 };
 
-const SweepSheet = ({ phase, onConfirm, onClose }: { phase: Phase; onConfirm: (plan: SweepPlan) => void; onClose: () => void }) => {
+const SweepSheet = ({
+  phase,
+  onConfirm,
+  onClose,
+}: {
+  phase: Phase;
+  onConfirm: (plans: HostPlan[], skipped: HostFailure[]) => void;
+  onClose: () => void;
+}) => {
   const t = useTranslate();
   const locale = useLocale();
   switch (phase.kind) {
@@ -101,70 +146,70 @@ const SweepSheet = ({ phase, onConfirm, onClose }: { phase: Phase; onConfirm: (p
       );
     case 'confirm':
     case 'running': {
-      const { plan } = phase;
+      const { plans, skipped } = phase;
       const isRunning = phase.kind === 'running';
-      if (plan.targets.length === 0) {
+      const count = totalTargets(plans);
+      const skippedBanner = skipped.length > 0 && <HostFailureList title={t('sweepHostsSkipped')} failures={skipped} />;
+      if (count === 0) {
         return (
           <Stack gap={2}>
             <DialogHeader title={t('sweepNothing')} onOpenChange={onClose} />
+            {skippedBanner}
             <Button label={t('close')} onClick={onClose} />
           </Stack>
         );
       }
       return (
         <Stack gap={2}>
-          <DialogHeader
-            title={t('sweepConfirmTitle', { count: plan.targets.length })}
-            subtitle={t('sweepFreed', { memory: formatBytes(locale, plan.freed_memory_bytes) })}
-          />
-          <List density="compact" hasDividers>
-            {plan.targets.map((server) => (
-              <Item
-                key={server.pid}
-                label={t('sweepTarget', { project: serverTitle(server), pid: server.pid })}
-                description={server.ports.map((port) => `:${port}`).join(' ')}
-                endContent={<Text type="supporting">{formatBytes(locale, server.memory_bytes)}</Text>}
-              />
-            ))}
-          </List>
+          <DialogHeader title={t('sweepConfirmTitle', { count })} subtitle={t('sweepFreed', { memory: formatBytes(locale, totalFreed(plans)) })} />
+          {skippedBanner}
+          {plans.map(({ hostId, hostName, plan }) => (
+            <List key={hostId} header={plans.length > 1 ? hostName : undefined} density="compact" hasDividers>
+              {plan.targets.map((server) => (
+                <Item
+                  key={server.pid}
+                  label={t('sweepTarget', { project: serverTitle(server), pid: server.pid })}
+                  description={server.ports.map((port) => `:${port}`).join(' ')}
+                  endContent={<Text type="supporting">{formatBytes(locale, server.memory_bytes)}</Text>}
+                />
+              ))}
+            </List>
+          ))}
           <Stack direction="horizontal" gap={1} hAlign="end">
             <Button variant="secondary" label={t('cancel')} isDisabled={isRunning} onClick={onClose} />
-            <Button variant="destructive" label={t('sweepConfirm', { count: plan.targets.length })} isLoading={isRunning} onClick={() => onConfirm(plan)} />
+            <Button variant="destructive" label={t('sweepConfirm', { count })} isLoading={isRunning} onClick={() => onConfirm(plans, skipped)} />
           </Stack>
         </Stack>
       );
     }
     case 'done': {
-      const { plan, result } = phase;
-      const byPid = new Map(plan.targets.map((server) => [server.pid, server]));
+      const { outcomes, hostFailures } = phase;
+      const stopped = outcomes.reduce((total, { result }) => total + result.stopped.length, 0);
+      const failed = outcomes.flatMap(({ hostName, plan, result }) => {
+        const byPid = new Map(plan.targets.map((server) => [server.pid, server]));
+        return result.failed.map((failure) => ({ hostName, failure, server: byPid.get(failure.pid) }));
+      });
+      const freed = outcomes.reduce((total, { plan, result }) => {
+        const byPid = new Map(plan.targets.map((server) => [server.pid, server]));
+        return total + result.stopped.reduce((sum, each) => sum + (byPid.get(each.pid)?.memory_bytes ?? 0), 0);
+      }, 0);
       return (
         <Stack gap={2}>
           <DialogHeader
-            title={t('sweepDone', { stopped: result.stopped.length, failed: result.failed.length })}
-            subtitle={
-              result.failed.length === 0
-                ? t('sweepFreed', {
-                    memory: formatBytes(
-                      locale,
-                      result.stopped.reduce((total, stopped) => total + (byPid.get(stopped.pid)?.memory_bytes ?? 0), 0),
-                    ),
-                  })
-                : undefined
-            }
+            title={t('sweepDone', { stopped, failed: failed.length })}
+            subtitle={failed.length === 0 && hostFailures.length === 0 ? t('sweepFreed', { memory: formatBytes(locale, freed) }) : undefined}
             onOpenChange={onClose}
           />
-          {result.failed.length > 0 && (
+          {hostFailures.length > 0 && <HostFailureList title={t('sweepHostsFailed')} failures={hostFailures} />}
+          {failed.length > 0 && (
             <List header={t('sweepFailedList')} density="compact" hasDividers>
-              {result.failed.map((failure) => {
-                const server = byPid.get(failure.pid);
-                return (
-                  <Item
-                    key={failure.pid}
-                    label={t('sweepTarget', { project: server ? serverTitle(server) : failure.pid, pid: failure.pid })}
-                    description={reasonFor(t, failure.error.code)}
-                  />
-                );
-              })}
+              {failed.map(({ hostName, failure, server }) => (
+                <Item
+                  key={`${hostName}:${failure.pid}`}
+                  label={t('sweepTarget', { project: server ? serverTitle(server) : failure.pid, pid: failure.pid })}
+                  description={outcomes.length > 1 ? `${hostName} · ${reasonFor(t, failure.error.code)}` : reasonFor(t, failure.error.code)}
+                />
+              ))}
             </List>
           )}
           <Button label={t('close')} onClick={onClose} />
@@ -172,4 +217,15 @@ const SweepSheet = ({ phase, onConfirm, onClose }: { phase: Phase; onConfirm: (p
       );
     }
   }
+};
+
+const HostFailureList = ({ title, failures }: { title: string; failures: HostFailure[] }) => {
+  const t = useTranslate();
+  return (
+    <Banner
+      status="warning"
+      title={title}
+      description={failures.map((failure) => t('sweepHostFailure', { host: failure.hostName, reason: failure.reason })).join('\n')}
+    />
+  );
 };

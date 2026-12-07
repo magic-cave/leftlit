@@ -32,6 +32,15 @@ pub enum AgentClientError {
     },
     #[error("the Agent did not answer within {0:?}")]
     Timeout(Duration),
+    #[error("cannot start the bridge command: {0}")]
+    Spawn(io::Error),
+    /// The bridge command (`ssh <alias> leftlit-agent bridge`) ended before the Agent greeted.
+    #[error("{cause} (bridge exit code {exit_code:?}: {stderr})")]
+    Bridge {
+        exit_code: Option<i32>,
+        stderr: String,
+        cause: Box<AgentClientError>,
+    },
 }
 
 /// Keeps retrying while a freshly started Agent opens its socket.
