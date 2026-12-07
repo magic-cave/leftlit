@@ -1,0 +1,41 @@
+# Leftlit
+
+Leftlit shows which dev servers are running on each of the user's machines, starts and stops the ones the user defined, and cleans up the ones left behind.
+
+## Machines
+
+**Host**:
+A machine whose servers Leftlit watches and controls, such as the user's laptop or a headless box reached over SSH.
+_Avoid_: machine, node, remote
+
+**Agent**:
+The Leftlit program that stays running on a **Host**, watches its **Listeners**, and owns the processes of its **Presets**.
+_Avoid_: daemon, supervisor, helper
+
+## Servers
+
+**Listener**:
+A process on a **Host** that is listening on one or more TCP ports, whoever started it.
+_Avoid_: port, socket
+
+**Preset**:
+A server the user defined in advance on a **Host** (command, working folder, expected ports) so Leftlit can start and stop it with one click.
+_Avoid_: profile, template, script
+
+**Leftover**:
+A **Listener** the user started that belongs to no running **Preset**, such as a Vite server pushed to port 5174 and forgotten.
+_Avoid_: stray, zombie, orphan
+
+**Duplicate group**:
+Two or more **Leftovers** on the same **Host** with the same working folder, usually one project started several times.
+_Avoid_: cluster, clone
+
+## Actions
+
+**Stop**:
+Asking a process to exit, then forcing it if it has not exited in time.
+_Avoid_: kill, terminate
+
+**Sweep**:
+**Stopping** several **Leftovers** in one confirmed action.
+_Avoid_: cleanup, purge, reap
