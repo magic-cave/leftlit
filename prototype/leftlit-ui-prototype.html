@@ -1,0 +1,419 @@
+<!doctype html>
+<!-- PROTOTYPE, throwaway: three structurally different Leftlit layouts on one page, switch with ?variant=A|B|C or ←/→. In-memory fake data only. -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leftlit UI Prototype</title>
+<style>
+:root{
+  --desk:#c9d3e0; --desk2:#9fb0c6;
+  --bar:rgba(246,246,248,.78); --bar-text:#1d1d1f;
+  --panel:#f6f6f7; --panel-2:#ffffff; --line:#e3e3e6; --line-2:#d2d2d7;
+  --text:#1d1d1f; --text-2:#6e6e73; --text-3:#a1a1a6;
+  --accent:#0a84ff; --accent-soft:rgba(10,132,255,.12);
+  --ok:#28a745; --warn:#c77700; --warn-soft:rgba(255,159,10,.14); --bad:#d70015; --bad-soft:rgba(255,59,48,.10);
+  --shadow:0 18px 50px rgba(0,0,0,.22),0 0 0 .5px rgba(0,0,0,.18);
+  --chip:#ececef;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --desk:#1b2230; --desk2:#0d1118;
+    --bar:rgba(30,30,32,.72); --bar-text:#f5f5f7;
+    --panel:#232326; --panel-2:#2c2c2f; --line:#38383b; --line-2:#48484c;
+    --text:#f5f5f7; --text-2:#a1a1a6; --text-3:#6e6e73;
+    --accent:#0a84ff; --accent-soft:rgba(10,132,255,.22);
+    --ok:#32d74b; --warn:#ffb340; --warn-soft:rgba(255,159,10,.18); --bad:#ff6961; --bad-soft:rgba(255,69,58,.16);
+    --shadow:0 18px 50px rgba(0,0,0,.6),0 0 0 .5px rgba(255,255,255,.12);
+    --chip:#3a3a3d;
+  }
+}
+:root[data-theme="dark"]{
+  --desk:#1b2230; --desk2:#0d1118;
+  --bar:rgba(30,30,32,.72); --bar-text:#f5f5f7;
+  --panel:#232326; --panel-2:#2c2c2f; --line:#38383b; --line-2:#48484c;
+  --text:#f5f5f7; --text-2:#a1a1a6; --text-3:#6e6e73;
+  --accent:#0a84ff; --accent-soft:rgba(10,132,255,.22);
+  --ok:#32d74b; --warn:#ffb340; --warn-soft:rgba(255,159,10,.18); --bad:#ff6961; --bad-soft:rgba(255,69,58,.16);
+  --shadow:0 18px 50px rgba(0,0,0,.6),0 0 0 .5px rgba(255,255,255,.12);
+  --chip:#3a3a3d;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:13px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Apple SD Gothic Neo",sans-serif;color:var(--text);
+  background:radial-gradient(120% 90% at 70% 0%,var(--desk),var(--desk2));overflow:auto}
+button{font:inherit;color:inherit;cursor:pointer}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:12px}
+.muted{color:var(--text-2)} .faint{color:var(--text-3)}
+
+/* fake macOS menu bar */
+.menubar{position:sticky;top:0;z-index:20;height:26px;display:flex;align-items:center;justify-content:flex-end;gap:16px;padding:0 14px;
+  background:var(--bar);backdrop-filter:blur(20px);color:var(--bar-text);font-size:13px}
+.menubar .left{margin-right:auto;display:flex;gap:18px;font-weight:500}
+.tray{display:flex;align-items:center;gap:5px;padding:1px 7px;border-radius:5px;border:0;background:transparent}
+.tray.on{background:rgba(127,127,127,.28)}
+.tray svg{width:15px;height:15px}
+.tray .n{font-weight:600;font-variant-numeric:tabular-nums}
+.stage{display:flex;justify-content:flex-end;padding:6px 140px 120px 16px}
+.stage.center{justify-content:center;padding-right:16px}
+
+.panel{background:var(--panel);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+.sw{position:relative;width:30px;height:18px;border-radius:9px;background:var(--line-2);border:0;flex:none;transition:.15s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:.15s}
+.sw.on{background:var(--ok)} .sw.on::after{left:14px}
+.sw.busy{background:var(--warn)} .sw.busy::after{left:8px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
+.dot.run{background:var(--ok)} .dot.start{background:var(--warn)} .dot.off{background:var(--text-3)} .dot.exit{background:var(--bad)}
+.port{display:inline-block;padding:0 6px;border-radius:5px;background:var(--accent-soft);color:var(--accent);font:600 11.5px/18px ui-monospace,Menlo,monospace;text-decoration:none;margin-right:3px}
+.chip{display:inline-block;padding:1px 7px;border-radius:9px;background:var(--chip);color:var(--text-2);font-size:11px}
+.btn{border:0;border-radius:6px;padding:3px 9px;background:var(--chip);font-size:12px}
+.btn:hover{filter:brightness(.95)}
+.btn.primary{background:var(--accent);color:#fff}
+.btn.danger{background:var(--bad-soft);color:var(--bad)}
+.btn.ghost{background:transparent;color:var(--text-2)}
+.icon-btn{border:0;background:transparent;color:var(--text-3);width:22px;height:22px;border-radius:5px;display:grid;place-items:center}
+.icon-btn:hover{background:var(--chip);color:var(--bad)}
+.bar{height:5px;border-radius:3px;background:var(--line);overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--accent)}
+.bar.hot>i{background:var(--warn)}
+
+/* ---------- Variant A: popover, Host sections ---------- */
+.A{width:380px;max-height:640px;display:flex;flex-direction:column}
+.A header{display:flex;align-items:center;gap:8px;padding:10px 12px 8px;border-bottom:.5px solid var(--line)}
+.A header b{font-size:13px}
+.A .scroll{overflow:auto;padding:4px 0 8px}
+.A .host{padding:6px 0 2px}
+.A .host-h{display:flex;align-items:center;gap:6px;padding:4px 12px;font-size:11px;font-weight:600;color:var(--text-2);text-transform:uppercase;letter-spacing:.03em}
+.A .host-h .sp{margin-left:auto;text-transform:none;font-weight:400;letter-spacing:0}
+.A .sub{padding:6px 12px 2px;font-size:11px;color:var(--text-3)}
+.A .row{display:flex;align-items:center;gap:8px;padding:5px 12px;border-radius:6px;margin:0 4px}
+.A .row:hover{background:var(--panel-2)}
+.A .row .name{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.A .row .meta{font-size:11px;color:var(--text-2)}
+.A .grow{flex:1;min-width:0}
+.A .dup{margin:4px 8px;border-radius:8px;background:var(--warn-soft);padding:4px 0}
+.A .dup-h{display:flex;align-items:center;gap:6px;padding:3px 10px 4px;font-size:12px;color:var(--warn);font-weight:600}
+.A .dup-h .btn{margin-left:auto}
+.A .offline{margin:2px 12px 6px;padding:8px 10px;border-radius:8px;background:var(--panel-2);color:var(--text-2);font-size:12px}
+.A footer{display:flex;gap:6px;align-items:center;padding:8px 12px;border-top:.5px solid var(--line);background:var(--panel)}
+.A .log{margin:4px 12px 6px;background:#111;color:#cfcfcf;border-radius:7px;padding:7px 9px;max-height:120px;overflow:auto;font:11px/1.45 ui-monospace,Menlo,monospace}
+
+/* ---------- Variant B: window, one table ---------- */
+.B{width:min(1040px,100%);display:flex;flex-direction:column;min-height:560px}
+.B .titlebar{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:.5px solid var(--line);background:var(--panel)}
+.B .lights{display:flex;gap:7px;margin-right:6px}.B .lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.B .lights i:nth-child(2){background:#febc2e}.B .lights i:nth-child(3){background:#28c840}
+.B .seg{display:flex;background:var(--chip);border-radius:7px;padding:2px}
+.B .seg button{border:0;background:transparent;padding:3px 10px;border-radius:5px;font-size:12px;color:var(--text-2)}
+.B .seg button.on{background:var(--panel-2);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.B .search{margin-left:auto;border:0;border-radius:7px;background:var(--chip);padding:5px 9px;width:200px;color:var(--text);font:inherit}
+.B .body{display:flex;flex:1;min-height:0}
+.B aside{width:180px;border-right:.5px solid var(--line);padding:10px 8px;background:var(--panel)}
+.B aside .h{font-size:11px;font-weight:600;color:var(--text-3);padding:6px 8px}
+.B aside button{display:flex;width:100%;align-items:center;gap:7px;border:0;background:transparent;padding:5px 8px;border-radius:6px;text-align:left}
+.B aside button.on{background:var(--accent-soft);color:var(--accent)}
+.B aside button .c{margin-left:auto;font-size:11px;color:var(--text-3)}
+.B main{flex:1;overflow:auto;background:var(--panel-2)}
+.B table{width:100%;border-collapse:collapse}
+.B th{position:sticky;top:0;background:var(--panel-2);text-align:left;font-size:11px;font-weight:600;color:var(--text-2);padding:7px 10px;border-bottom:.5px solid var(--line);white-space:nowrap;cursor:pointer;user-select:none}
+.B th.r,.B td.r{text-align:right}
+.B td{padding:6px 10px;border-bottom:.5px solid var(--line);white-space:nowrap}
+.B tr.sel td{background:var(--accent-soft)}
+.B tr.dupe td:first-child{box-shadow:inset 3px 0 var(--warn)}
+.B .kind{font-size:11px;padding:1px 6px;border-radius:5px}
+.B .kind.p{background:var(--accent-soft);color:var(--accent)} .B .kind.l{background:var(--chip);color:var(--text-2)} .B .kind.d{background:var(--warn-soft);color:var(--warn)}
+.B .actionbar{display:flex;align-items:center;gap:10px;padding:9px 14px;border-top:.5px solid var(--line);background:var(--panel)}
+.B .cmd{max-width:260px;overflow:hidden;text-overflow:ellipsis;color:var(--text-2)}
+
+/* ---------- Variant C: project-first, waste meter ---------- */
+.C{width:420px;max-height:680px;display:flex;flex-direction:column}
+.C .hero{padding:14px 14px 12px;border-bottom:.5px solid var(--line)}
+.C .hero .big{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.C .hero .big small{font-size:13px;font-weight:500;color:var(--text-2);margin-left:4px}
+.C .hero .row{display:flex;align-items:flex-end;gap:10px}
+.C .hero .stack{display:flex;height:8px;border-radius:4px;overflow:hidden;margin:10px 0 6px;background:var(--line)}
+.C .hero .stack i{display:block;height:100%}
+.C .legend{display:flex;gap:12px;font-size:11px;color:var(--text-2)}
+.C .legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:-1px;background:var(--c)}
+.C .tabs{display:flex;gap:4px;padding:8px 10px 4px}
+.C .tabs button{border:0;background:transparent;padding:4px 9px;border-radius:6px;color:var(--text-2);font-size:12px}
+.C .tabs button.on{background:var(--chip);color:var(--text);font-weight:600}
+.C .scroll{overflow:auto;padding:4px 10px 10px}
+.C .proj{background:var(--panel-2);border-radius:10px;margin-top:8px;padding:9px 10px;border:.5px solid var(--line)}
+.C .proj.waste{border-color:var(--warn);box-shadow:inset 0 0 0 .5px var(--warn)}
+.C .proj-h{display:flex;align-items:center;gap:8px}
+.C .proj-h .t{font-weight:600}
+.C .proj-h .path{font-size:11px;color:var(--text-3)}
+.C .proj-h .m{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:600}
+.C .lines{margin-top:6px;display:grid;gap:3px}
+.C .ln{display:flex;align-items:center;gap:7px;font-size:12px;padding:3px 4px;border-radius:6px}
+.C .ln:hover{background:var(--panel)}
+.C .ln .who{font-size:11px;color:var(--text-3);min-width:46px}
+.C .ln .grow{flex:1;min-width:0;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.C .waste-note{margin-top:7px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--warn)}
+.C .waste-note .btn{margin-left:auto}
+.C .hosttag{font-size:10.5px;padding:0 5px;border-radius:4px;background:var(--chip);color:var(--text-2)}
+.C footer{display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:.5px solid var(--line)}
+
+/* sweep sheet */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.28);display:grid;place-items:center;z-index:40}
+.sheet{width:360px;background:var(--panel);border-radius:12px;box-shadow:var(--shadow);padding:16px}
+.sheet h3{margin:0 0 4px;font-size:14px}
+.sheet ul{list-style:none;margin:10px 0;padding:0;max-height:220px;overflow:auto;border:.5px solid var(--line);border-radius:8px;background:var(--panel-2)}
+.sheet li{display:flex;gap:8px;padding:6px 9px;border-bottom:.5px solid var(--line);font-size:12px}
+.sheet li:last-child{border-bottom:0}
+.sheet .act{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+.toast{position:fixed;left:50%;bottom:78px;transform:translateX(-50%);background:var(--text);color:var(--panel);padding:7px 12px;border-radius:8px;font-size:12px;z-index:45;opacity:0;transition:.2s;pointer-events:none}
+.toast.show{opacity:1}
+
+/* prototype switcher: deliberately not part of the design */
+.proto{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:50;display:flex;align-items:center;gap:4px;padding:5px;border-radius:999px;
+  background:#111;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.35);font:12px/1 ui-monospace,Menlo,monospace;border:1px solid #ff2d95}
+.proto button{border:0;background:#2a2a2a;color:#fff;border-radius:999px;padding:7px 11px}
+.proto button:hover{background:#3a3a3a}
+.proto .lbl{padding:0 10px;min-width:230px;text-align:center}
+.proto .tag{color:#ff2d95;font-weight:700;margin-right:6px}
+</style>
+</head>
+<body>
+<div class="menubar">
+  <div class="left"><span></span><span>Finder</span><span class="faint">파일</span><span class="faint">편집</span></div>
+  <span class="faint">Wi-Fi</span>
+  <button class="tray on" id="tray" title="Leftlit">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.8c2.4 0 4.2 1.8 4.2 4.1 0 1.6-.9 2.6-1.7 3.4-.5.5-.8 1-.8 1.6V11H6.3v-.1c0-.6-.3-1.1-.8-1.6-.8-.8-1.7-1.8-1.7-3.4C3.8 3.6 5.6 1.8 8 1.8Z"/><path d="M6.3 13h3.4M6.8 14.6h2.4"/></svg>
+    <span class="n" id="trayN">0</span>
+  </button>
+  <span>12월 7일 (일) 오후 4:12</span>
+</div>
+<div id="stage" class="stage"></div>
+<div class="toast" id="toast"></div>
+<div id="modal"></div>
+
+<div class="proto" id="proto">
+  <button id="prev" title="이전 (←)">◀</button>
+  <span class="lbl"><span class="tag">PROTOTYPE</span><span id="vlabel"></span></span>
+  <button id="next" title="다음 (→)">▶</button>
+  <button id="theme" title="테마 미리보기">테마: 시스템</button>
+  <button id="reset" title="가짜 데이터 초기화">↺</button>
+</div>
+
+<script>
+const NOW = Date.now();
+const min = m => NOW - m*60000;
+
+function seed(){
+  return {
+    hosts:[
+      {id:'mac', name:'이 맥', sub:'MacBook Pro', addr:'localhost', online:true},
+      {id:'n97', name:'n97', sub:'Linux · tailnet', addr:'n97', online:true},
+      {id:'pi', name:'old-pi', sub:'Linux', addr:'old-pi', online:false, lastSeen:'3시간 전'},
+    ],
+    presets:[
+      {id:'p1', host:'mac', name:'web-console', cwd:'~/dev/web-console', ports:[7004], state:'running', mem:612, cpu:3.1, start:min(184), cmd:'. ~/.nvm/nvm.sh && exec pnpm dev'},
+      {id:'p2', host:'mac', name:'back-office', cwd:'~/dev/back-office', ports:[7007,7005,8400], state:'stopped', mem:0, cpu:0, start:null, cmd:'. ~/.nvm/nvm.sh && exec just dev'},
+      {id:'p3', host:'mac', name:'data-api', cwd:'~/dev/data-api', ports:[9001], state:'running', mem:284, cpu:0.4, start:min(52), cmd:'. ~/.nvm/nvm.sh && exec pnpm dev'},
+      {id:'p4', host:'n97', name:'gutsok', cwd:'~/dev/gutsok', ports:[5180], state:'running', mem:356, cpu:1.2, start:min(410), cmd:'pnpm dev --host 100.64.0.7 --port 5180'},
+      {id:'p5', host:'n97', name:'personal-hub', cwd:'~/dev/personal-hub', ports:[8787], state:'exited', code:1, mem:0, cpu:0, start:null, cmd:'pnpm dev'},
+    ],
+    leftovers:[
+      {pid:48211, host:'mac', cwd:'~/dev/saju-pictures', ports:[5173], mem:241, cpu:0.2, start:min(60*26), cmd:'node …/vite/bin/vite.js'},
+      {pid:51902, host:'mac', cwd:'~/dev/saju-pictures', ports:[5174], mem:236, cpu:0.1, start:min(60*5), cmd:'node …/vite/bin/vite.js'},
+      {pid:60433, host:'mac', cwd:'~/dev/saju-pictures', ports:[5175], mem:252, cpu:0.6, start:min(14), cmd:'node …/vite/bin/vite.js'},
+      {pid:39020, host:'mac', cwd:'~/dev/web-console', ports:[6006], mem:498, cpu:0.3, start:min(60*49), cmd:'node …/storybook dev -p 6006'},
+      {pid:58810, host:'mac', cwd:'~/dev/personal-hub', ports:[3000,3001], mem:388, cpu:0.9, start:min(95), cmd:'node …/next dev'},
+      {pid:2211, host:'n97', cwd:'~/dev/statement-csv', ports:[5173], mem:198, cpu:0.1, start:min(60*72), cmd:'node …/vite/bin/vite.js --host'},
+      {pid:9034, host:'n97', cwd:'~/dev/statement-csv', ports:[5174], mem:205, cpu:0.1, start:min(60*3), cmd:'node …/vite/bin/vite.js --host'},
+      {pid:7731, host:'n97', cwd:'~/tmp', ports:[8000], mem:24, cpu:0, start:min(60*120), cmd:'python3 -m http.server'},
+    ],
+    hidden:[
+      {pid:612, host:'mac', cwd:'/', ports:[5000,7000], mem:31, cpu:0, start:min(60*200), cmd:'/System/Library/CoreServices/ControlCenter.app'},
+      {pid:880, host:'mac', cwd:'/', ports:[57621], mem:142, cpu:0.4, start:min(60*30), cmd:'/Applications/Spotify.app'},
+    ],
+    selected:new Set(),
+    showAll:false,
+    openLog:null,
+  };
+}
+let S = seed();
+
+const fmtMem = mb => mb>=1024 ? (mb/1024).toFixed(1)+' GB' : Math.round(mb)+' MB';
+function fmtAge(t){ if(!t) return '—'; const m=Math.round((Date.now()-t)/60000); if(m<60) return m+'분'; const h=Math.floor(m/60); if(h<48) return h+'시간'; return Math.floor(h/24)+'일'; }
+const host = id => S.hosts.find(h=>h.id===id);
+const portLink = (p,h) => `<a class="port" href="http://${host(h).addr}:${p}" onclick="event.preventDefault();toast('브라우저에서 http://${host(h).addr}:${p} 열기')">${p}</a>`;
+const ports = (ps,h) => ps.map(p=>portLink(p,h)).join('');
+const proj = cwd => cwd.split('/').pop();
+
+function leftoversOf(hid){ return S.leftovers.filter(l=>l.host===hid); }
+function dupGroups(hid){
+  const by={}; for(const l of leftoversOf(hid)) (by[l.cwd]??=[]).push(l);
+  return Object.entries(by).filter(([,v])=>v.length>1).map(([cwd,items])=>({cwd,items:items.sort((a,b)=>a.start-b.start)}));
+}
+function isDup(l){ return S.leftovers.filter(x=>x.host===l.host && x.cwd===l.cwd).length>1; }
+function keepNewestTargets(hid){ return dupGroups(hid).flatMap(g=>g.items.slice(0,-1)); }
+function allKeepNewestTargets(){ return S.hosts.filter(h=>h.online).flatMap(h=>keepNewestTargets(h.id)); }
+function runningCount(){ return S.presets.filter(p=>p.state==='running'||p.state==='starting').length + S.leftovers.length; }
+function totalLeftMem(){ return S.leftovers.reduce((a,l)=>a+l.mem,0); }
+
+function stopLeftover(pid){
+  const l=S.leftovers.find(x=>x.pid===pid); if(!l) return;
+  S.leftovers=S.leftovers.filter(x=>x.pid!==pid); S.selected.delete(pid);
+  toast(`${proj(l.cwd)} :${l.ports.join(',')} 끔 · ${fmtMem(l.mem)} 확보`); render();
+}
+function togglePreset(id){
+  const p=S.presets.find(x=>x.id===id);
+  if(p.state==='running'||p.state==='starting'){ p.state='stopped'; p.mem=0; p.cpu=0; p.start=null; render(); return; }
+  p.state='starting'; p.start=Date.now(); render();
+  setTimeout(()=>{ if(p.state!=='starting') return; p.state='running'; p.mem=180+Math.round(Math.random()*300); p.cpu=1.5; render(); },1400);
+}
+function restartPreset(id){ const p=S.presets.find(x=>x.id===id); p.state='stopped'; togglePreset(id); toast(`${p.name} 다시 시작`); }
+
+function sweep(targets,title){
+  if(!targets.length){ toast('정리할 서버가 없어요'); return; }
+  const mem=targets.reduce((a,l)=>a+l.mem,0);
+  document.getElementById('modal').innerHTML = `<div class="scrim" onclick="if(event.target===this)closeModal()"><div class="sheet">
+    <h3>${title}</h3><div class="muted">${targets.length}개를 끄고 약 <b>${fmtMem(mem)}</b>를 확보해요. Preset과 다른 사용자의 프로세스는 빠져요.</div>
+    <ul>${targets.map(l=>`<li><span class="hosttag chip">${host(l.host).name}</span><b>${proj(l.cwd)}</b><span class="mono">:${l.ports.join(',')}</span><span class="muted" style="margin-left:auto">${fmtMem(l.mem)} · ${fmtAge(l.start)}</span></li>`).join('')}</ul>
+    <div class="act"><button class="btn" onclick="closeModal()">취소</button><button class="btn primary" id="go">${targets.length}개 끄기</button></div></div></div>`;
+  document.getElementById('go').onclick=()=>{ const ids=new Set(targets.map(t=>t.pid)); S.leftovers=S.leftovers.filter(l=>!ids.has(l.pid)); S.selected.clear(); closeModal(); toast(`${targets.length}개 끔 · ${fmtMem(mem)} 확보`); render(); };
+}
+function closeModal(){ document.getElementById('modal').innerHTML=''; }
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),1800); }
+
+const stateLabel = p => ({running:'켜짐',starting:'켜는 중',stopped:'꺼짐',exited:`종료됨 (코드 ${p.code})`})[p.state];
+const stateDot = p => ({running:'run',starting:'start',stopped:'off',exited:'exit'})[p.state];
+const stopIcon = `<svg width="12" height="12" viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1.5" fill="currentColor"/></svg>`;
+const fakeLog = name => [`> ${name}@0.0.0 dev`,`> vite`,``,`  VITE v7.2.4  ready in 412 ms`,``,`  ➜  Local:   http://localhost:5173/`,`  ➜  Network: use --host to expose`,`4:10:02 PM [vite] hmr update /src/App.tsx`,`4:11:47 PM [vite] page reload src/main.tsx`].join('\n');
+
+/* ===== Variant A: menu-bar popover, Host → Preset / Leftover ===== */
+function VariantA(){
+  let h = `<div class="panel A"><header><b>Leftlit</b><span class="chip">${runningCount()}개 켜짐</span><span style="margin-left:auto" class="muted">남은 서버 ${fmtMem(totalLeftMem())}</span></header><div class="scroll">`;
+  for(const ho of S.hosts){
+    const pres=S.presets.filter(p=>p.host===ho.id);
+    h+=`<div class="host"><div class="host-h"><span class="dot ${ho.online?'run':'off'}"></span>${ho.name}<span class="sp faint">${ho.sub}</span></div>`;
+    if(!ho.online){ h+=`<div class="offline">연결 안 됨 · 마지막 확인 ${ho.lastSeen}</div></div>`; continue; }
+    if(pres.length){ h+=`<div class="sub">Preset</div>`;
+      for(const p of pres){
+        h+=`<div class="row"><button class="sw ${p.state==='running'?'on':p.state==='starting'?'busy':''}" onclick="togglePreset('${p.id}')"></button>
+          <div class="grow"><div class="name">${p.name}</div><div class="meta"><span class="dot ${stateDot(p)}"></span> ${stateLabel(p)}${p.state==='running'?` · ${fmtMem(p.mem)} · ${fmtAge(p.start)}`:''}</div></div>
+          ${p.state==='running'?ports(p.ports,ho.id):`<span class="faint mono">${p.ports.join(' · ')}</span>`}
+          <button class="icon-btn" title="로그" onclick="S.openLog=S.openLog==='${p.id}'?null:'${p.id}';render()">≡</button></div>`;
+        if(S.openLog===p.id) h+=`<pre class="log">${fakeLog(p.name)}</pre>`;
+      }}
+    const lefts=leftoversOf(ho.id); const groups=dupGroups(ho.id); const inGroup=new Set(groups.flatMap(g=>g.items.map(i=>i.pid)));
+    if(lefts.length){ h+=`<div class="sub">남은 서버</div>`;
+      for(const g of groups){
+        h+=`<div class="dup"><div class="dup-h">⚠ ${proj(g.cwd)} ${g.items.length}개 중복<button class="btn" onclick="sweep(keepNewestTargets('${ho.id}').filter(l=>l.cwd==='${g.cwd}'),'${proj(g.cwd)}: 최근 것만 남기기')">최근 것만 남기기</button></div>`;
+        for(const l of g.items) h+=rowA(l);
+        h+=`</div>`;
+      }
+      for(const l of lefts.filter(l=>!inGroup.has(l.pid))) h+=rowA(l);
+    }
+    if(S.showAll){ for(const x of S.hidden.filter(x=>x.host===ho.id)) h+=`<div class="row faint"><div class="grow"><div class="name">${x.cmd.split('/').pop()}</div><div class="meta">시스템·앱 · ${fmtMem(x.mem)}</div></div><span class="mono">${x.ports.join(' · ')}</span></div>`; }
+    h+=`</div>`;
+  }
+  h+=`</div><footer><button class="btn" onclick="sweep(allKeepNewestTargets(),'모든 중복: 최근 것만 남기기')">중복 정리</button><label class="muted" style="display:flex;gap:4px;align-items:center"><input type="checkbox" ${S.showAll?'checked':''} onchange="S.showAll=this.checked;render()">모두 보기</label><span style="margin-left:auto" class="faint">⚙︎</span></footer></div>`;
+  return h;
+}
+function rowA(l){
+  return `<div class="row"><div class="grow"><div class="name">${proj(l.cwd)} <span class="faint mono" style="font-weight:400">${l.pid}</span></div>
+    <div class="meta">${fmtMem(l.mem)} · CPU ${l.cpu}% · ${fmtAge(l.start)} · ${l.cwd}</div></div>${ports(l.ports,l.host)}
+    <button class="icon-btn" title="끄기" onclick="stopLeftover(${l.pid})">${stopIcon}</button></div>`;
+}
+
+/* ===== Variant B: full window, one sortable table across Hosts ===== */
+let B = {host:'all', kind:'all', sort:'mem', q:''};
+function rowsB(){
+  const pres=S.presets.filter(p=>p.state==='running'||p.state==='starting').map(p=>({key:'p'+p.id, kind:'p', host:p.host, name:p.name, cwd:p.cwd, ports:p.ports, mem:p.mem, cpu:p.cpu, start:p.start, cmd:p.cmd, pid:'—', ref:p}));
+  const lefts=S.leftovers.map(l=>({key:l.pid, kind:isDup(l)?'d':'l', host:l.host, name:proj(l.cwd), cwd:l.cwd, ports:l.ports, mem:l.mem, cpu:l.cpu, start:l.start, cmd:l.cmd, pid:l.pid, ref:l}));
+  let r=[...pres,...lefts].filter(x=>host(x.host).online);
+  if(B.host!=='all') r=r.filter(x=>x.host===B.host);
+  if(B.kind==='p') r=r.filter(x=>x.kind==='p'); if(B.kind==='l') r=r.filter(x=>x.kind!=='p'); if(B.kind==='d') r=r.filter(x=>x.kind==='d');
+  if(B.q) r=r.filter(x=>(x.name+x.cwd+x.ports.join(',')+x.cmd).includes(B.q));
+  const s={mem:(a,b)=>b.mem-a.mem, port:(a,b)=>a.ports[0]-b.ports[0], age:(a,b)=>(a.start??0)-(b.start??0), cpu:(a,b)=>b.cpu-a.cpu}[B.sort];
+  return r.sort(s);
+}
+function VariantB(){
+  const rows=rowsB(); const sel=[...S.selected].map(pid=>S.leftovers.find(l=>l.pid===pid)).filter(Boolean);
+  const cnt=(f)=>S.hosts.filter(h=>h.online).reduce((a,h)=>a+f(h.id),0);
+  const th=(k,t,cls='')=>`<th class="${cls}" onclick="B.sort='${k}';render()">${t}${B.sort===k?' ▾':''}</th>`;
+  let h=`<div class="panel B"><div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><b>Leftlit</b>
+    <div class="seg">${[['all','전체'],['p','Preset'],['l','남은 서버'],['d','중복만']].map(([k,t])=>`<button class="${B.kind===k?'on':''}" onclick="B.kind='${k}';render()">${t}</button>`).join('')}</div>
+    <input class="search" placeholder="포트, 폴더, 명령 검색" value="${B.q}" oninput="B.q=this.value;render();const i=document.querySelector('.B .search');i.focus();i.setSelectionRange(i.value.length,i.value.length)"></div>
+    <div class="body"><aside><div class="h">HOST</div>
+      <button class="${B.host==='all'?'on':''}" onclick="B.host='all';render()">모든 Host<span class="c">${runningCount()}</span></button>
+      ${S.hosts.map(ho=>`<button class="${B.host===ho.id?'on':''}" onclick="B.host='${ho.id}';render()"><span class="dot ${ho.online?'run':'off'}"></span>${ho.name}<span class="c">${ho.online?S.presets.filter(p=>p.host===ho.id&&p.state==='running').length+leftoversOf(ho.id).length:'연결 안 됨'}</span></button>`).join('')}
+      <div class="h" style="margin-top:12px">PRESET</div>
+      ${S.presets.filter(p=>B.host==='all'||p.host===B.host).map(p=>`<button onclick="togglePreset('${p.id}')"><span class="dot ${stateDot(p)}"></span>${p.name}<span class="c">${p.state==='running'?'켜짐':p.state==='starting'?'…':'켜기'}</span></button>`).join('')}
+    </aside><main><table><thead><tr><th style="width:28px"></th><th>종류</th><th>Host</th><th>이름</th>${th('port','포트')}${th('mem','메모리','r')}${th('cpu','CPU','r')}${th('age','가동','r')}<th>PID</th><th>명령</th><th></th></tr></thead><tbody>`;
+  for(const r of rows){
+    const isL=r.kind!=='p'; const on=isL&&S.selected.has(r.pid);
+    h+=`<tr class="${on?'sel':''} ${r.kind==='d'?'dupe':''}"><td>${isL?`<input type="checkbox" ${on?'checked':''} onchange="this.checked?S.selected.add(${r.pid}):S.selected.delete(${r.pid});render()">`:''}</td>
+      <td><span class="kind ${r.kind}">${{p:'Preset',l:'남은 서버',d:'중복'}[r.kind]}</span></td><td class="muted">${host(r.host).name}</td>
+      <td><b>${r.name}</b><div class="faint" style="font-size:11px">${r.cwd}</div></td><td>${ports(r.ports,r.host)}</td>
+      <td class="r"><div style="display:flex;align-items:center;gap:6px;justify-content:flex-end"><div class="bar ${r.mem>400?'hot':''}" style="width:60px"><i style="width:${Math.min(100,r.mem/7)}%"></i></div>${fmtMem(r.mem)}</div></td>
+      <td class="r">${r.cpu}%</td><td class="r">${fmtAge(r.start)}</td><td class="mono muted">${r.pid}</td><td class="mono cmd">${r.cmd}</td>
+      <td>${isL?`<button class="btn danger" onclick="stopLeftover(${r.pid})">끄기</button>`:`<button class="btn" onclick="togglePreset('${r.ref.id}')">끄기</button>`}</td></tr>`;
+  }
+  if(!rows.length) h+=`<tr><td colspan="11" class="muted" style="text-align:center;padding:40px">조건에 맞는 서버가 없어요</td></tr>`;
+  h+=`</tbody></table></main></div><div class="actionbar"><span class="muted">${sel.length?`${sel.length}개 선택 · ${fmtMem(sel.reduce((a,l)=>a+l.mem,0))}`:'남은 서버를 체크해서 한 번에 끌 수 있어요'}</span>
+    <button class="btn" style="margin-left:auto" onclick="sweep(allKeepNewestTargets(),'모든 중복: 최근 것만 남기기')">중복마다 최근 것만 남기기 (${allKeepNewestTargets().length})</button>
+    <button class="btn primary" ${sel.length?'':'disabled style="opacity:.4"'} onclick="sweep([...S.selected].map(p=>S.leftovers.find(l=>l.pid===p)),'선택한 서버 끄기')">선택한 것 끄기</button></div></div>`;
+  return h;
+}
+
+/* ===== Variant C: project-first, waste up top ===== */
+let C = {tab:'all'};
+function VariantC(){
+  const online=S.hosts.filter(h=>h.online).map(h=>h.id);
+  const presMem=S.presets.filter(p=>online.includes(p.host)).reduce((a,p)=>a+p.mem,0);
+  const dupT=allKeepNewestTargets(); const dupMem=dupT.reduce((a,l)=>a+l.mem,0);
+  const leftMem=totalLeftMem()-dupMem; const tot=presMem+leftMem+dupMem;
+  const pct=v=>tot?v/tot*100:0;
+  const projects={};
+  for(const p of S.presets.filter(p=>online.includes(p.host))) (projects[p.host+p.cwd]??={host:p.host,cwd:p.cwd,pres:[],lefts:[]}).pres.push(p);
+  for(const l of S.leftovers.filter(l=>online.includes(l.host))) (projects[l.host+l.cwd]??={host:l.host,cwd:l.cwd,pres:[],lefts:[]}).lefts.push(l);
+  let list=Object.values(projects).map(g=>({...g,mem:g.pres.reduce((a,p)=>a+p.mem,0)+g.lefts.reduce((a,l)=>a+l.mem,0),waste:g.lefts.length>1?g.lefts.slice().sort((a,b)=>a.start-b.start).slice(0,-1):[]}));
+  if(C.tab==='waste') list=list.filter(g=>g.waste.length||(!g.pres.length&&g.lefts.length));
+  if(C.tab==='preset') list=list.filter(g=>g.pres.length);
+  list.sort((a,b)=>b.waste.length-a.waste.length||b.mem-a.mem);
+  let h=`<div class="panel C"><div class="hero"><div class="muted" style="font-size:11px;font-weight:600">켜 둔 개발 서버가 쓰는 메모리</div>
+    <div class="row"><div class="big">${fmtMem(tot)}<small>${runningCount()}개 서버 · ${online.length}개 Host</small></div>
+    <button class="btn primary" style="margin-left:auto" onclick="sweep(allKeepNewestTargets(),'중복 정리')">${dupT.length?`중복 ${dupT.length}개 정리 · ${fmtMem(dupMem)}`:'중복 없음'}</button></div>
+    <div class="stack"><i style="width:${pct(presMem)}%;background:var(--ok)"></i><i style="width:${pct(leftMem)}%;background:var(--accent)"></i><i style="width:${pct(dupMem)}%;background:var(--warn)"></i></div>
+    <div class="legend"><span style="--c:var(--ok)">Preset ${fmtMem(presMem)}</span><span style="--c:var(--accent)">남은 서버 ${fmtMem(leftMem)}</span><span style="--c:var(--warn)">중복 ${fmtMem(dupMem)}</span></div></div>
+    <div class="tabs">${[['all','프로젝트 전체'],['waste','정리할 것'],['preset','Preset']].map(([k,t])=>`<button class="${C.tab===k?'on':''}" onclick="C.tab='${k}';render()">${t}</button>`).join('')}</div><div class="scroll">`;
+  for(const g of list){
+    h+=`<div class="proj ${g.waste.length?'waste':''}"><div class="proj-h"><span class="t">${proj(g.cwd)}</span><span class="hosttag">${host(g.host).name}</span><span class="path">${g.cwd}</span><span class="m">${fmtMem(g.mem)}</span></div><div class="lines">`;
+    for(const p of g.pres) h+=`<div class="ln"><button class="sw ${p.state==='running'?'on':p.state==='starting'?'busy':''}" onclick="togglePreset('${p.id}')"></button><span class="who">Preset</span><span class="grow">${stateLabel(p)}${p.state==='running'?' · '+fmtAge(p.start):''}</span>${p.state==='running'?ports(p.ports,p.host):`<span class="faint mono">${p.ports.join(' · ')}</span>`}<button class="icon-btn" title="다시 시작" onclick="restartPreset('${p.id}')">↻</button></div>`;
+    for(const l of g.lefts.slice().sort((a,b)=>b.start-a.start)) h+=`<div class="ln"><span class="dot ${g.waste.includes(l)?'start':'run'}" style="margin:0 11px"></span><span class="who">${fmtAge(l.start)} 전</span><span class="grow">${fmtMem(l.mem)} · PID ${l.pid}</span>${ports(l.ports,l.host)}<button class="icon-btn" title="끄기" onclick="stopLeftover(${l.pid})">${stopIcon}</button></div>`;
+    h+=`</div>`;
+    if(g.waste.length) h+=`<div class="waste-note">같은 폴더에서 ${g.lefts.length}번 켜졌어요<button class="btn" onclick="sweep(${JSON.stringify(g.waste.map(w=>w.pid))}.map(p=>S.leftovers.find(l=>l.pid===p)),'${proj(g.cwd)}: 최근 것만 남기기')">최근 것만 남기기</button></div>`;
+    h+=`</div>`;
+  }
+  const off=S.hosts.filter(h=>!h.online);
+  if(off.length) h+=`<div class="muted" style="font-size:12px;margin-top:10px">${off.map(h=>`${h.name} 연결 안 됨 (${h.lastSeen})`).join(' · ')}</div>`;
+  h+=`</div><footer><span class="faint">2초마다 갱신</span><span style="margin-left:auto" class="faint">⚙︎</span></footer></div>`;
+  return h;
+}
+
+const VARIANTS={A:['Popover: Host별 목록',VariantA,''],B:['Window: 전체 표',VariantB,'center'],C:['Popover: 프로젝트·낭비 우선',VariantC,'']};
+const KEYS=Object.keys(VARIANTS);
+const getV=()=>{const v=new URLSearchParams(location.search).get('variant');return KEYS.includes(v)?v:'A';};
+function setV(v){const u=new URL(location.href);u.searchParams.set('variant',v);history.replaceState(null,'',u);render();}
+function render(){
+  const v=getV(),[label,fn,cls]=VARIANTS[v];
+  const st=document.getElementById('stage'); st.className='stage '+cls; st.innerHTML=fn();
+  document.getElementById('vlabel').textContent=`${v} (${label})`;
+  document.getElementById('trayN').textContent=runningCount();
+}
+document.getElementById('prev').onclick=()=>setV(KEYS[(KEYS.indexOf(getV())+KEYS.length-1)%KEYS.length]);
+document.getElementById('next').onclick=()=>setV(KEYS[(KEYS.indexOf(getV())+1)%KEYS.length]);
+document.getElementById('reset').onclick=()=>{S=seed();render();toast('가짜 데이터 초기화');};
+const THEMES=['system','light','dark'],TL={system:'시스템',light:'밝게',dark:'어둡게'};let ti=0;
+document.getElementById('theme').onclick=e=>{ti=(ti+1)%3;const t=THEMES[ti];t==='system'?document.documentElement.removeAttribute('data-theme'):document.documentElement.setAttribute('data-theme',t);e.target.textContent='테마: '+TL[t];};
+addEventListener('keydown',e=>{const a=document.activeElement;if(a&&(a.matches('input,textarea,[contenteditable]')))return;
+  if(e.key==='ArrowLeft')document.getElementById('prev').click(); if(e.key==='ArrowRight')document.getElementById('next').click(); if(e.key==='Escape')closeModal();});
+setInterval(()=>{for(const p of S.presets) if(p.state==='running') p.cpu=+(Math.max(0,p.cpu+(Math.random()-.5))).toFixed(1); if(!document.getElementById('modal').innerHTML && !document.activeElement.matches('input.search')) render();},2000);
+render();
+</script>
+</body>
+</html>
