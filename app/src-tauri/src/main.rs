@@ -17,6 +17,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::host_view,
             commands::refresh_host,
+            commands::stop_server,
             commands::open_port,
             commands::system_locale,
             commands::quit_app,

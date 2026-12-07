@@ -13,4 +13,8 @@ memory_bytes: number, cpu_percent: number,
 /**
  * Seconds since the Unix epoch.
  */
-started_at: number, cwd: string | null, command_line: string, name: string, role: ServerRole, };
+started_at: number, cwd: string | null, command_line: string, name: string, role: ServerRole, 
+/**
+ * False for another user's process and for the Agent and its ancestors; `stop` refuses them.
+ */
+is_stoppable: boolean, };

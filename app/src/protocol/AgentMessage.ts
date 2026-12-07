@@ -2,9 +2,10 @@
 import type { AgentHello } from "./AgentHello";
 import type { ProtocolError } from "./ProtocolError";
 import type { Snapshot } from "./Snapshot";
+import type { Stopped } from "./Stopped";
 
 export type AgentMessage = { 
 /**
  * Echoes the request id; 0 when the request could not be read.
  */
-id: number, } & ({ "kind": "hello", "data": AgentHello } | { "kind": "snapshot", "data": Snapshot } | { "kind": "error", "data": ProtocolError });
+id: number, } & ({ "kind": "hello", "data": AgentHello } | { "kind": "snapshot", "data": Snapshot } | { "kind": "stopped", "data": Stopped } | { "kind": "error", "data": ProtocolError });

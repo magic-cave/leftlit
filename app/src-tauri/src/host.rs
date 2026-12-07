@@ -6,7 +6,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use leftlit_core::protocol::{AgentHello, PROTOCOL_VERSION, Snapshot};
+use leftlit_core::protocol::{
+    AgentHello, PROTOCOL_VERSION, ProtocolErrorCode, Snapshot, StopRequest, Stopped,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::net::UnixStream;
@@ -25,6 +27,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const RESTART_TIMEOUT: Duration = Duration::from_secs(10);
 const RESTART_RETRY_INTERVAL: Duration = Duration::from_millis(200);
+// Constraint: covers the Agent's 5-second grace period, its 2-second wait after SIGKILL and the
+// fresh sample it takes before answering.
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What the popover shows for one Host.
@@ -41,6 +46,30 @@ pub enum HostView {
     Unreachable {
         detail: String,
     },
+}
+
+/// Why a Stop did not happen. `code` is set when the Agent refused it; `detail` is technical,
+/// and the UI shows its own translated message above it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export, export_to = "../host/")]
+pub struct StopFailure {
+    pub code: Option<ProtocolErrorCode>,
+    pub detail: String,
+}
+
+impl From<AgentClientError> for StopFailure {
+    fn from(error: AgentClientError) -> Self {
+        match error {
+            AgentClientError::Rejected(refusal) => Self {
+                code: Some(refusal.code),
+                detail: refusal.message,
+            },
+            other => Self {
+                code: None,
+                detail: other.to_string(),
+            },
+        }
+    }
 }
 
 pub struct LocalHost {
@@ -79,6 +108,25 @@ impl LocalHost {
 
     pub fn refresh_now(&self) {
         self.wake.notify_one();
+    }
+
+    /// Uses a connection of its own so polling goes on during the grace period, then refreshes
+    /// at once so a stopped server leaves the list.
+    pub async fn stop(&self, request: StopRequest) -> Result<Stopped, StopFailure> {
+        if let Err(detail) = &self.registration {
+            return Err(StopFailure {
+                code: None,
+                detail: detail.clone(),
+            });
+        }
+        let result = match open_session(&self.socket).await {
+            Ok(mut session) => tokio::time::timeout(STOP_TIMEOUT, session.stop(request))
+                .await
+                .unwrap_or(Err(AgentClientError::Timeout(STOP_TIMEOUT))),
+            Err(error) => Err(error),
+        };
+        self.refresh_now();
+        result.map_err(StopFailure::from)
     }
 }
 

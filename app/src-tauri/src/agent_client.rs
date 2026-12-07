@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use leftlit_core::protocol::{
     AgentHello, AgentMessage, ClientHello, ClientMessage, PROTOCOL_VERSION, ProtocolError, Reply,
-    Request, Snapshot, decode_line, encode_line,
+    Request, Snapshot, StopRequest, Stopped, decode_line, encode_line,
 };
 use tokio::io::{
     AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadHalf, WriteHalf,
@@ -99,6 +99,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AgentSession<S> {
     pub async fn snapshot(&mut self) -> Result<Snapshot, AgentClientError> {
         match self.request(Request::Snapshot).await? {
             Reply::Snapshot(snapshot) => Ok(snapshot),
+            other => Err(unexpected(0, other)),
+        }
+    }
+
+    pub async fn stop(&mut self, request: StopRequest) -> Result<Stopped, AgentClientError> {
+        match self.request(Request::Stop(request)).await? {
+            Reply::Stopped(stopped) => Ok(stopped),
             other => Err(unexpected(0, other)),
         }
     }

@@ -3,6 +3,7 @@
 mod bridge;
 mod observe;
 mod server;
+mod stop;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

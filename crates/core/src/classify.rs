@@ -23,6 +23,29 @@ pub fn build_snapshot(sample: &HostSample) -> Snapshot {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopRefusal {
+    OtherUser,
+    /// The Agent itself or one of its ancestors; stopping it would cut the Agent off.
+    AgentLineage,
+}
+
+/// Why the Agent will not stop this process, or `None` when it may.
+pub fn stop_refusal(
+    pid: u32,
+    uid: Option<u32>,
+    current_uid: u32,
+    agent_lineage: &[u32],
+) -> Option<StopRefusal> {
+    if uid != Some(current_uid) {
+        return Some(StopRefusal::OtherUser);
+    }
+    if agent_lineage.contains(&pid) {
+        return Some(StopRefusal::AgentLineage);
+    }
+    None
+}
+
 pub fn is_in_default_view(process: &ProcessSample, current_uid: u32) -> bool {
     process.uid == Some(current_uid) && process.cwd.as_deref().is_some_and(|cwd| cwd != SYSTEM_CWD)
 }
@@ -132,6 +155,13 @@ fn collect_servers(sample: &HostSample, tree: &ProcessTree) -> Vec<Server> {
                 } else {
                     ServerRole::Hidden
                 },
+                is_stoppable: stop_refusal(
+                    pid,
+                    process.uid,
+                    sample.current_uid,
+                    &sample.agent_lineage,
+                )
+                .is_none(),
             })
         })
         .collect()
@@ -191,6 +221,7 @@ mod tests {
     const SOMEONE_ELSE: u32 = 0;
     const PROJECT: &str = "/Users/me/dev/web";
     const MIB: u64 = 1024 * 1024;
+    const AGENT: u32 = 77;
 
     fn process(pid: u32, parent_pid: u32, cwd: &str) -> ProcessSample {
         ProcessSample {
@@ -215,6 +246,7 @@ mod tests {
             sampled_at_ms: 42,
             home: "/Users/me".to_string(),
             current_uid: ME,
+            agent_lineage: vec![AGENT, 1],
             sockets,
             processes,
         }
@@ -258,6 +290,49 @@ mod tests {
 
             assert!(!is_in_default_view(&no_cwd, ME));
             assert!(!is_in_default_view(&no_owner, ME));
+        }
+    }
+
+    mod stopping {
+        use super::*;
+
+        #[test]
+        fn allows_my_own_leftover() {
+            let snapshot = build_snapshot(&sample(
+                vec![process(10, 1, PROJECT)],
+                vec![listen(10, 5173)],
+            ));
+
+            assert!(server(&snapshot, 10).is_stoppable);
+        }
+
+        #[test]
+        fn refuses_another_users_process_and_one_whose_owner_is_unreadable() {
+            assert_eq!(
+                stop_refusal(10, Some(SOMEONE_ELSE), ME, &[AGENT]),
+                Some(StopRefusal::OtherUser)
+            );
+            assert_eq!(
+                stop_refusal(10, None, ME, &[AGENT]),
+                Some(StopRefusal::OtherUser)
+            );
+        }
+
+        #[test]
+        fn refuses_the_agent_and_its_ancestors() {
+            let mut host = sample(
+                vec![process(AGENT, 60, "/"), process(60, 1, PROJECT)],
+                vec![listen(60, 6060)],
+            );
+            host.agent_lineage = vec![AGENT, 60, 1];
+
+            let snapshot = build_snapshot(&host);
+
+            assert_eq!(
+                stop_refusal(60, Some(ME), ME, &[AGENT, 60, 1]),
+                Some(StopRefusal::AgentLineage)
+            );
+            assert!(!server(&snapshot, 60).is_stoppable);
         }
     }
 

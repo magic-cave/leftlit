@@ -7,6 +7,7 @@ import { openPort } from './agent';
 import { folderName, formatBytes, formatUptime, shortenPath } from './format';
 import { useLocale, useTranslate } from './i18n';
 import type { Server } from './protocol/Server';
+import { StopButton } from './StopButton';
 
 const MILLISECONDS_PER_SECOND = 1000;
 
@@ -14,6 +15,8 @@ export const ServerRow = ({ server, home, sampledAtMs }: { server: Server; home:
   const t = useTranslate();
   const locale = useLocale();
   const cwd = server.cwd ? shortenPath(server.cwd, home) : null;
+  const title = server.cwd ? folderName(server.cwd) : server.name;
+  const isStoppable = server.role === 'leftover' && server.is_stoppable;
   const uptimeSeconds = Math.max(0, sampledAtMs / MILLISECONDS_PER_SECOND - server.started_at);
 
   const copyDetails = () => {
@@ -29,7 +32,7 @@ export const ServerRow = ({ server, home, sampledAtMs }: { server: Server; home:
     <Item
       label={
         <Stack direction="horizontal" gap={1} vAlign="center">
-          <Text weight="semibold">{server.cwd ? folderName(server.cwd) : server.name}</Text>
+          <Text weight="semibold">{title}</Text>
           <Text type="code" color="secondary">
             {server.pid}
           </Text>
@@ -67,6 +70,7 @@ export const ServerRow = ({ server, home, sampledAtMs }: { server: Server; home:
             />
           ))}
           <Button variant="ghost" size="sm" label={t('copy')} onClick={copyDetails} />
+          {isStoppable && <StopButton server={server} title={title} />}
         </Stack>
       }
     />

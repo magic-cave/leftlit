@@ -40,6 +40,8 @@ pub struct HostSample {
     pub sampled_at_ms: u64,
     pub home: String,
     pub current_uid: u32,
+    /// The Agent's PID followed by its ancestors'; none of them may be stopped.
+    pub agent_lineage: Vec<u32>,
     pub sockets: Vec<ListenerSocket>,
     /// Every process on the Host, so children can be found for memory totals.
     pub processes: Vec<ProcessSample>,

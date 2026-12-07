@@ -1,8 +1,9 @@
 use std::process::Command;
 
+use leftlit_core::protocol::{StopRequest, Stopped};
 use tauri::{AppHandle, State};
 
-use crate::host::{HostView, LocalHost};
+use crate::host::{HostView, LocalHost, StopFailure};
 
 const FALLBACK_LOCALE: &str = "en";
 
@@ -14,6 +15,16 @@ pub fn host_view(host: State<'_, LocalHost>) -> HostView {
 #[tauri::command]
 pub fn refresh_host(host: State<'_, LocalHost>) {
     host.refresh_now();
+}
+
+/// Stops one Leftover; `started_at` comes from the sample the user saw, so a reused PID is refused.
+#[tauri::command]
+pub async fn stop_server(
+    host: State<'_, LocalHost>,
+    pid: u32,
+    started_at: u64,
+) -> Result<Stopped, StopFailure> {
+    host.stop(StopRequest { pid, started_at }).await
 }
 
 /// Opens a server of this Mac in the default browser.

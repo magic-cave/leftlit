@@ -59,19 +59,8 @@ pub enum SamplerError {
 
 impl Sampler {
     pub fn new(listeners: Box<dyn ListenerSource>, home: String) -> Result<Self, SamplerError> {
-        let mut system = System::new().map_err(|error| SamplerError::System(error.to_string()))?;
-        let current_pid =
-            sysinfo::get_current_pid().map_err(|error| SamplerError::System(error.to_string()))?;
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[current_pid]),
-            false,
-            ProcessRefreshKind::nothing().with_user(UpdateKind::Always),
-        );
-        let current_uid = system
-            .process(current_pid)
-            .and_then(|process| process.user_id())
-            .map(|uid| **uid)
-            .ok_or(SamplerError::UnknownUser)?;
+        let mut system = new_system()?;
+        let current_uid = current_user_id(&mut system)?;
         Ok(Self {
             system,
             listeners,
@@ -87,6 +76,7 @@ impl Sampler {
             sampled_at_ms: now_ms(),
             home: self.home.clone(),
             current_uid: self.current_uid,
+            agent_lineage: agent_lineage(&self.system),
             processes: self.process_samples(),
             sockets,
         }))
@@ -131,6 +121,39 @@ impl Sampler {
             })
             .collect()
     }
+}
+
+pub fn new_system() -> Result<System, SamplerError> {
+    System::new().map_err(|error| SamplerError::System(error.to_string()))
+}
+
+/// The user the Agent runs as; only that user's processes may be stopped.
+pub fn current_user_id(system: &mut System) -> Result<u32, SamplerError> {
+    let current_pid = Pid::from_u32(std::process::id());
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[current_pid]),
+        false,
+        ProcessRefreshKind::nothing().with_user(UpdateKind::Always),
+    );
+    system
+        .process(current_pid)
+        .and_then(|process| process.user_id())
+        .map(|uid| **uid)
+        .ok_or(SamplerError::UnknownUser)
+}
+
+/// The Agent's PID and its ancestors', read from a process table refreshed for every process.
+pub fn agent_lineage(system: &System) -> Vec<u32> {
+    let current_pid = Pid::from_u32(std::process::id());
+    let mut lineage = vec![current_pid.as_u32()];
+    let mut next = system
+        .process(current_pid)
+        .and_then(sysinfo::Process::parent);
+    while let Some(pid) = next.filter(|pid| !lineage.contains(&pid.as_u32())) {
+        lineage.push(pid.as_u32());
+        next = system.process(pid).and_then(sysinfo::Process::parent);
+    }
+    lineage
 }
 
 fn join_command(parts: &[std::ffi::OsString]) -> String {

@@ -2,5 +2,6 @@
 import type { AgentHello } from "./AgentHello";
 import type { ProtocolError } from "./ProtocolError";
 import type { Snapshot } from "./Snapshot";
+import type { Stopped } from "./Stopped";
 
-export type Reply = { "kind": "hello", "data": AgentHello } | { "kind": "snapshot", "data": Snapshot } | { "kind": "error", "data": ProtocolError };
+export type Reply = { "kind": "hello", "data": AgentHello } | { "kind": "snapshot", "data": Snapshot } | { "kind": "stopped", "data": Stopped } | { "kind": "error", "data": ProtocolError };

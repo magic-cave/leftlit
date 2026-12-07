@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Bumped on any change an older peer cannot read.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -21,6 +21,18 @@ pub enum Request {
     Hello(ClientHello),
     /// The Agent's latest sample of the Host.
     Snapshot,
+    /// Stops one Leftover: SIGTERM, then SIGKILL when it outlives the grace period.
+    Stop(StopRequest),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct StopRequest {
+    pub pid: u32,
+    /// `Server::started_at` from the sample the request is based on; a process with this PID
+    /// but another start time is a different process that reused the PID, and is not stopped.
+    #[ts(type = "number")]
+    pub started_at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -45,6 +57,7 @@ pub struct AgentMessage {
 pub enum Reply {
     Hello(AgentHello),
     Snapshot(Snapshot),
+    Stopped(Stopped),
     Error(ProtocolError),
 }
 
@@ -91,6 +104,8 @@ pub struct Server {
     pub command_line: String,
     pub name: String,
     pub role: ServerRole,
+    /// False for another user's process and for the Agent and its ancestors; `stop` refuses them.
+    pub is_stoppable: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -131,6 +146,23 @@ pub struct MemorySummary {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct Stopped {
+    pub pid: u32,
+    pub outcome: StopOutcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StopOutcome {
+    /// Exited within the grace period after SIGTERM.
+    Terminated,
+    /// Outlived the grace period and was sent SIGKILL.
+    Killed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct ProtocolError {
     pub code: ProtocolErrorCode,
     pub message: String,
@@ -141,6 +173,22 @@ pub struct ProtocolError {
 #[ts(export)]
 pub enum ProtocolErrorCode {
     InvalidMessage,
+    /// The Agent could not read the process table to check the request.
+    ProcessTableUnreadable,
+    /// No live process has the PID; it may have exited on its own.
+    ProcessNotFound,
+    /// The PID now belongs to a process with another start time.
+    ProcessChanged,
+    /// The process belongs to another user.
+    NotYourProcess,
+    /// The process is the Agent or one of its ancestors.
+    AgentProcess,
+    /// The process is not a Leftover in the Agent's latest sample.
+    NotALeftover,
+    /// The operating system refused the signal.
+    SignalFailed,
+    /// The process outlived SIGKILL's wait too.
+    StillRunning,
 }
 
 pub fn encode_line<T: Serialize>(message: &T) -> serde_json::Result<String> {
@@ -171,7 +219,7 @@ mod tests {
 
         assert_eq!(
             line,
-            "{\"id\":7,\"method\":\"hello\",\"params\":{\"client_version\":\"0.1.0\",\"protocol_version\":2}}\n"
+            "{\"id\":7,\"method\":\"hello\",\"params\":{\"client_version\":\"0.1.0\",\"protocol_version\":3}}\n"
         );
         assert_eq!(decode_line::<ClientMessage>(&line).unwrap(), message);
     }
@@ -181,6 +229,22 @@ mod tests {
         let message = decode_line::<ClientMessage>("{\"id\":2,\"method\":\"snapshot\"}").unwrap();
 
         assert_eq!(message.request, Request::Snapshot);
+    }
+
+    #[test]
+    fn stop_request_carries_the_pid_and_its_sampled_start_time() {
+        let message = decode_line::<ClientMessage>(
+            "{\"id\":3,\"method\":\"stop\",\"params\":{\"pid\":4242,\"started_at\":1700000000}}",
+        )
+        .unwrap();
+
+        assert_eq!(
+            message.request,
+            Request::Stop(StopRequest {
+                pid: 4242,
+                started_at: 1_700_000_000,
+            })
+        );
     }
 
     #[test]

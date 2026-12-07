@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use leftlit_core::paths;
 use leftlit_core::protocol::{
     AgentHello, AgentMessage, ClientHello, ClientMessage, PROTOCOL_VERSION, ProtocolErrorCode,
-    Reply, Request, ServerRole, Snapshot, decode_line, encode_line,
+    Reply, Request, Server, ServerRole, Snapshot, StopOutcome, StopRequest, Stopped, decode_line,
+    encode_line,
 };
 use tempfile::TempDir;
 
@@ -21,6 +22,10 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(15);
 const LISTEN_HELPER_ENV: &str = "LEFTLIT_TEST_LISTEN_HELPER";
 const LISTEN_HELPER_TEST: &str = "snapshot::listen_helper";
+// Constraint: matches the Agent's grace period for a Leftover between SIGTERM and SIGKILL.
+const LEFTOVER_GRACE: Duration = Duration::from_secs(5);
+const PID_OF_INIT: u32 = 1;
+const EXIT_TIMEOUT: Duration = Duration::from_secs(1);
 
 struct RunningAgent {
     child: Child,
@@ -252,7 +257,21 @@ struct ChildListener {
 
 impl ChildListener {
     fn start_in(folder: &Path) -> Self {
-        let mut child = Command::new(std::env::current_exe().unwrap())
+        Self::spawn(Command::new(std::env::current_exe().unwrap()), folder)
+    }
+
+    /// A server that does not exit on SIGTERM. The shell's ignored disposition survives `exec`,
+    /// so the helper keeps the shell's PID and ignores SIGTERM without unsafe code.
+    fn start_ignoring_sigterm_in(folder: &Path) -> Self {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "trap '' TERM; exec \"$0\" \"$@\""])
+            .arg(std::env::current_exe().unwrap());
+        Self::spawn(command, folder)
+    }
+
+    fn spawn(mut command: Command, folder: &Path) -> Self {
+        let mut child = command
             .args([LISTEN_HELPER_TEST, "--exact", "--ignored", "--nocapture"])
             .env(LISTEN_HELPER_ENV, "1")
             .current_dir(folder)
@@ -270,6 +289,22 @@ impl ChildListener {
 
     fn pid(&self) -> u32 {
         self.child.id()
+    }
+
+    fn is_running(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_none()
+    }
+
+    /// The Agent may report a stop while the kernel is still tearing the process down.
+    fn has_exited_within(&mut self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while self.is_running() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        true
     }
 }
 
@@ -367,5 +402,136 @@ mod snapshot {
             assert_eq!(server.role, ServerRole::Leftover);
             assert!(server.memory_bytes > 0);
         }
+    }
+}
+
+fn request_stop(stream: &mut UnixStream, pid: u32, started_at: u64) -> Reply {
+    let line = encode_line(&ClientMessage {
+        id: 11,
+        request: Request::Stop(StopRequest { pid, started_at }),
+    })
+    .unwrap();
+    exchange(stream, &line).reply
+}
+
+fn wait_for_server(stream: &mut UnixStream, pid: u32) -> Server {
+    let snapshot = wait_for_snapshot(stream, |snapshot| {
+        snapshot.servers.iter().any(|server| server.pid == pid)
+    });
+    snapshot
+        .servers
+        .into_iter()
+        .find(|server| server.pid == pid)
+        .unwrap()
+}
+
+fn assert_refused(reply: &Reply, expected: ProtocolErrorCode) {
+    assert!(
+        matches!(reply, Reply::Error(error) if error.code == expected),
+        "expected {expected:?}, got {reply:?}"
+    );
+}
+
+mod stop {
+    use super::*;
+
+    #[test]
+    fn terminates_a_leftover_and_it_leaves_the_snapshot() {
+        let project = tempfile::tempdir().unwrap();
+        let mut helper = ChildListener::start_in(project.path());
+        let agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        let server = wait_for_server(&mut stream, helper.pid());
+
+        let reply = request_stop(&mut stream, server.pid, server.started_at);
+
+        assert_eq!(
+            reply,
+            Reply::Stopped(Stopped {
+                pid: helper.pid(),
+                outcome: StopOutcome::Terminated,
+            })
+        );
+        assert!(helper.has_exited_within(EXIT_TIMEOUT));
+        let after = request_snapshot(&mut stream);
+        assert!(
+            after
+                .servers
+                .iter()
+                .all(|server| server.pid != helper.pid())
+        );
+    }
+
+    #[test]
+    fn kills_a_listener_that_ignores_sigterm_after_the_grace_period() {
+        let project = tempfile::tempdir().unwrap();
+        let mut helper = ChildListener::start_ignoring_sigterm_in(project.path());
+        let agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        let server = wait_for_server(&mut stream, helper.pid());
+
+        let started = Instant::now();
+        let reply = request_stop(&mut stream, server.pid, server.started_at);
+
+        assert_eq!(
+            reply,
+            Reply::Stopped(Stopped {
+                pid: helper.pid(),
+                outcome: StopOutcome::Killed,
+            })
+        );
+        assert!(started.elapsed() >= LEFTOVER_GRACE);
+        assert!(helper.has_exited_within(EXIT_TIMEOUT));
+    }
+
+    #[test]
+    fn refuses_a_pid_whose_start_time_differs_from_the_sample() {
+        let project = tempfile::tempdir().unwrap();
+        let mut helper = ChildListener::start_in(project.path());
+        let agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        let server = wait_for_server(&mut stream, helper.pid());
+
+        let reply = request_stop(&mut stream, server.pid, server.started_at - 1);
+
+        assert_refused(&reply, ProtocolErrorCode::ProcessChanged);
+        assert!(helper.is_running());
+    }
+
+    #[test]
+    fn refuses_the_agent_and_its_ancestors() {
+        let mut agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+
+        let agent_reply = request_stop(&mut stream, agent.child.id(), 0);
+        let ancestor_reply = request_stop(&mut stream, std::process::id(), 0);
+
+        assert_refused(&agent_reply, ProtocolErrorCode::AgentProcess);
+        assert_refused(&ancestor_reply, ProtocolErrorCode::AgentProcess);
+        assert!(agent.child.try_wait().unwrap().is_none());
+    }
+
+    #[test]
+    fn refuses_my_process_that_is_not_a_sampled_leftover() {
+        let agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        let mut sleeper = Command::new("sleep").arg("30").spawn().unwrap();
+
+        let reply = request_stop(&mut stream, sleeper.id(), 0);
+
+        assert_refused(&reply, ProtocolErrorCode::NotALeftover);
+        assert!(sleeper.try_wait().unwrap().is_none());
+        sleeper.kill().unwrap();
+        sleeper.wait().unwrap();
+    }
+
+    #[test]
+    fn refuses_another_users_process() {
+        let agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+
+        let reply = request_stop(&mut stream, PID_OF_INIT, 0);
+
+        assert_refused(&reply, ProtocolErrorCode::NotYourProcess);
     }
 }
