@@ -20,6 +20,8 @@ const reasonKeys: Record<ProtocolErrorCode, MessageKey> = {
   still_running: 'reasonStillRunning',
 };
 
+export const reasonFor = (t: Translate, code: ProtocolErrorCode | null): string => t(code ? reasonKeys[code] : 'reasonUnavailable');
+
 const toRequestFailure = (error: unknown): RequestFailure =>
   typeof error === 'object' && error !== null && 'detail' in error ? (error as RequestFailure) : { code: null, detail: String(error) };
 
@@ -27,5 +29,5 @@ const toRequestFailure = (error: unknown): RequestFailure =>
 export const describeFailure = (t: Translate, context: string, error: unknown): string => {
   const failure = toRequestFailure(error);
   console.error(`${context} failed:`, failure);
-  return t(failure.code ? reasonKeys[failure.code] : 'reasonUnavailable');
+  return reasonFor(t, failure.code);
 };

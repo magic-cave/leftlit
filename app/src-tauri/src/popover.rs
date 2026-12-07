@@ -103,11 +103,34 @@ fn toggle(app: &AppHandle, icon: Rect) {
     if was_just_hidden {
         return;
     }
+    show_under(app, icon);
+}
+
+/// Opens the popover under the menu bar icon, as clicking the icon does.
+pub fn show(app: &AppHandle) {
+    match app.tray_by_id(TRAY_ID).map(|tray| tray.rect()) {
+        Some(Ok(Some(icon))) => show_under(app, icon),
+        Some(Ok(None)) | None => eprintln!("leftlit: the menu bar icon has no position yet"),
+        Some(Err(error)) => {
+            eprintln!("leftlit: reading the menu bar icon position failed: {error}")
+        }
+    }
+}
+
+fn show_under(app: &AppHandle, icon: Rect) {
+    let Ok(panel) = app.get_webview_panel(POPOVER_LABEL) else {
+        eprintln!("leftlit: the popover panel is missing");
+        return;
+    };
     if let Err(error) = place_under_icon(app, icon) {
         eprintln!("leftlit: placing the popover failed: {error}");
     }
     panel.show_and_make_key();
     app.state::<LocalHost>().set_popover_open(true);
+}
+
+pub fn hide_popover(app: &AppHandle) {
+    hide(app);
 }
 
 fn hide(app: &AppHandle) {

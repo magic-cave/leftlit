@@ -3,5 +3,7 @@ import type { ClientHello } from "./ClientHello";
 import type { PresetName } from "./PresetName";
 import type { PresetStartRequest } from "./PresetStartRequest";
 import type { StopRequest } from "./StopRequest";
+import type { SweepRequest } from "./SweepRequest";
+import type { SweepSelection } from "./SweepSelection";
 
-export type Request = { "method": "hello", "params": ClientHello } | { "method": "snapshot" } | { "method": "stop", "params": StopRequest } | { "method": "preset_start", "params": PresetStartRequest } | { "method": "preset_stop", "params": PresetName } | { "method": "preset_restart", "params": PresetStartRequest };
+export type Request = { "method": "hello", "params": ClientHello } | { "method": "snapshot" } | { "method": "stop", "params": StopRequest } | { "method": "preset_start", "params": PresetStartRequest } | { "method": "preset_stop", "params": PresetName } | { "method": "preset_restart", "params": PresetStartRequest } | { "method": "sweep_plan", "params": SweepSelection } | { "method": "sweep", "params": SweepRequest };

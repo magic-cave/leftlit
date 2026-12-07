@@ -1,5 +1,6 @@
-//! Keeps this Mac's Host view fresh: polls the Agent every 2 seconds while the popover is open
-//! and every 10 seconds while it is closed, updates the menu bar count, and tells the UI.
+//! Keeps this Mac's Host view fresh: polls the Agent every 2 seconds while the popover or the
+//! table window is open and every 10 seconds otherwise, updates the menu bar count, and tells
+//! the UI.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -86,6 +87,7 @@ pub struct LocalHost {
     registration: Result<(), String>,
     view: Mutex<HostView>,
     is_popover_open: AtomicBool,
+    is_table_open: AtomicBool,
     wake: Notify,
 }
 
@@ -96,6 +98,7 @@ impl LocalHost {
             registration,
             view: Mutex::new(HostView::Connecting),
             is_popover_open: AtomicBool::new(false),
+            is_table_open: AtomicBool::new(false),
             wake: Notify::new(),
         }
     }
@@ -113,6 +116,18 @@ impl LocalHost {
         if is_open {
             self.wake.notify_one();
         }
+    }
+
+    /// The table window refreshes as often as the open popover.
+    pub fn set_table_open(&self, is_open: bool) {
+        self.is_table_open.store(is_open, Ordering::Relaxed);
+        if is_open {
+            self.wake.notify_one();
+        }
+    }
+
+    fn is_viewed(&self) -> bool {
+        self.is_popover_open.load(Ordering::Relaxed) || self.is_table_open.load(Ordering::Relaxed)
     }
 
     pub fn refresh_now(&self) {
@@ -146,7 +161,7 @@ pub fn start_polling(app: AppHandle) {
         loop {
             let view = poll(&host, &mut session).await;
             publish(&app, &host, view);
-            let interval = if host.is_popover_open.load(Ordering::Relaxed) {
+            let interval = if host.is_viewed() {
                 OPEN_INTERVAL
             } else {
                 CLOSED_INTERVAL

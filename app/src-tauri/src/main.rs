@@ -5,6 +5,7 @@ mod commands;
 mod host;
 mod launch_agent;
 mod popover;
+mod table_window;
 
 use leftlit_core::paths;
 use tauri::Manager;
@@ -21,6 +22,10 @@ fn main() {
             commands::start_preset,
             commands::restart_preset,
             commands::stop_preset,
+            commands::plan_sweep,
+            commands::sweep,
+            commands::open_table_window,
+            commands::back_to_popover,
             commands::open_port,
             commands::system_locale,
             commands::quit_app,

@@ -3,7 +3,7 @@ import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from '@astryxdesign/core/Layout';
 import { Stack } from '@astryxdesign/core/Stack';
 import { useState } from 'react';
-import { quitApp } from './agent';
+import { openTableWindow, quitApp } from './agent';
 import { HostSection } from './HostSection';
 import { useTranslate } from './i18n';
 import { MemorySummaryBar } from './MemorySummaryBar';
@@ -34,7 +34,15 @@ export const Popover = () => {
         <LayoutFooter hasDivider>
           <Stack direction="horizontal" vAlign="center" hAlign="between">
             <CheckboxInput label={t('showAll')} value={isShowingAll} onChange={setIsShowingAll} />
-            <Button variant="ghost" size="sm" label={t('quit')} onClick={() => void quitApp()} />
+            <Stack direction="horizontal" gap={1}>
+              <Button
+                variant="ghost"
+                size="sm"
+                label={t('viewLarger')}
+                onClick={() => void openTableWindow().catch((error: unknown) => console.error('Opening the table window failed:', error))}
+              />
+              <Button variant="ghost" size="sm" label={t('quit')} onClick={() => void quitApp()} />
+            </Stack>
           </Stack>
         </LayoutFooter>
       }

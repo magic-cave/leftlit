@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use leftlit_core::classify::{StopRefusal, stop_refusal};
 use leftlit_core::protocol::{
     ProtocolError, ProtocolErrorCode, ServerRole, Snapshot, StopOutcome, StopRequest, Stopped,
+    SweepFailure, SweepRequest, SweepResult,
 };
 use sysinfo::{
     Pid, Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, Signal, System, UpdateKind,
@@ -96,6 +97,40 @@ fn is_sampled_leftover(latest: &Snapshot, pid: u32) -> bool {
 enum Delivery {
     Sent,
     AlreadyExited,
+}
+
+/// Stops every target at once, so the whole Sweep takes one grace period rather than one each.
+pub fn sweep(request: &SweepRequest, latest: &Snapshot) -> SweepResult {
+    let outcomes: Vec<(u32, Result<Stopped, ProtocolError>)> = thread::scope(|scope| {
+        let handles: Vec<_> = request
+            .targets
+            .iter()
+            .map(|target| (target.pid, scope.spawn(|| stop_leftover(target, latest))))
+            .collect();
+        handles
+            .into_iter()
+            .map(|(pid, handle)| {
+                let outcome = handle.join().unwrap_or_else(|_| {
+                    Err(refuse(
+                        ProtocolErrorCode::AgentFailure,
+                        format!("stopping PID {pid} panicked"),
+                    ))
+                });
+                (pid, outcome)
+            })
+            .collect()
+    });
+    let mut result = SweepResult {
+        stopped: Vec::new(),
+        failed: Vec::new(),
+    };
+    for (pid, outcome) in outcomes {
+        match outcome {
+            Ok(stopped) => result.stopped.push(stopped),
+            Err(error) => result.failed.push(SweepFailure { pid, error }),
+        }
+    }
+    result
 }
 
 /// A send that fails because the process exited in the meantime is not a refusal: the process

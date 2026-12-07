@@ -5,9 +5,11 @@ import type { PresetStopped } from "./PresetStopped";
 import type { ProtocolError } from "./ProtocolError";
 import type { Snapshot } from "./Snapshot";
 import type { Stopped } from "./Stopped";
+import type { SweepPlan } from "./SweepPlan";
+import type { SweepResult } from "./SweepResult";
 
 export type AgentMessage = { 
 /**
  * Echoes the request id; 0 when the request could not be read.
  */
-id: number, } & ({ "kind": "hello", "data": AgentHello } | { "kind": "snapshot", "data": Snapshot } | { "kind": "stopped", "data": Stopped } | { "kind": "preset_started", "data": PresetStartResult } | { "kind": "preset_stopped", "data": PresetStopped } | { "kind": "error", "data": ProtocolError });
+id: number, } & ({ "kind": "hello", "data": AgentHello } | { "kind": "snapshot", "data": Snapshot } | { "kind": "stopped", "data": Stopped } | { "kind": "preset_started", "data": PresetStartResult } | { "kind": "preset_stopped", "data": PresetStopped } | { "kind": "sweep_planned", "data": SweepPlan } | { "kind": "swept", "data": SweepResult } | { "kind": "error", "data": ProtocolError });

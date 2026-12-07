@@ -12,6 +12,7 @@ use leftlit_core::protocol::{
     AgentHello, AgentMessage, ClientMessage, PROTOCOL_VERSION, PresetName, ProtocolError,
     ProtocolErrorCode, Reply, Request, Snapshot, decode_line, encode_line,
 };
+use leftlit_core::sweep::plan_sweep;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{oneshot, watch};
@@ -303,6 +304,13 @@ async fn answer_request(request: Request, services: &Services) -> Reply {
         Request::PresetRestart(request) => to_reply(
             change_host(services, move |latest| presets.restart(&request, latest)).await,
             Reply::PresetStarted,
+        ),
+        Request::SweepPlan(selection) => {
+            Reply::SweepPlanned(plan_sweep(&services.sampling.latest.borrow(), &selection))
+        }
+        Request::Sweep(request) => to_reply(
+            change_host(services, move |latest| Ok(stop::sweep(&request, latest))).await,
+            Reply::Swept,
         ),
         Request::Hello(_) => Reply::Hello(AgentHello {
             agent_version: env!("CARGO_PKG_VERSION").to_string(),

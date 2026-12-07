@@ -14,7 +14,7 @@ use leftlit_core::protocol::{
     AgentHello, AgentMessage, ClientHello, ClientMessage, PROTOCOL_VERSION, PresetName,
     PresetStartRequest, PresetStartResult, PresetState, PresetStopped, PresetView,
     ProtocolErrorCode, Reply, Request, Server, ServerRole, Snapshot, StopOutcome, StopRequest,
-    Stopped, decode_line, encode_line,
+    Stopped, SweepRequest, SweepSelection, decode_line, encode_line,
 };
 use rustix::process::{Pid as GroupId, Signal, kill_process_group, test_kill_process_group};
 use tempfile::TempDir;
@@ -831,5 +831,101 @@ env = {{ {LISTEN_HELPER_ENV} = "1", {LISTEN_PORT_ENV} = "{port}" }}
             preset_view(&request_snapshot(&mut stream), "demo").state,
             PresetState::Stopped
         );
+    }
+}
+
+mod sweep {
+    use super::*;
+
+    #[test]
+    fn keeping_the_newest_leaves_one_of_three_listeners_from_one_folder() {
+        let project = tempfile::tempdir().unwrap();
+        let project_path = std::fs::canonicalize(project.path()).unwrap();
+        let mut helpers: Vec<ChildListener> = (0..3)
+            .map(|_| ChildListener::start_in(&project_path))
+            .collect();
+        let agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        let project_cwd = project_path.to_string_lossy().into_owned();
+        let snapshot = wait_for_snapshot(&mut stream, |snapshot| {
+            snapshot
+                .duplicate_groups
+                .iter()
+                .any(|group| group.cwd == project_cwd && group.pids.len() == 3)
+        });
+        let newest = snapshot
+            .duplicate_groups
+            .iter()
+            .find(|group| group.cwd == project_cwd)
+            .unwrap()
+            .pids[0];
+
+        let planned = send(
+            &mut stream,
+            Request::SweepPlan(SweepSelection::KeepNewest {
+                cwd: Some(project_cwd.clone()),
+            }),
+        );
+        let Reply::SweepPlanned(plan) = planned else {
+            panic!("expected a plan, got {planned:?}");
+        };
+        let targets: Vec<StopRequest> = plan
+            .targets
+            .iter()
+            .map(|server| StopRequest {
+                pid: server.pid,
+                started_at: server.started_at,
+            })
+            .collect();
+        let swept = send(&mut stream, Request::Sweep(SweepRequest { targets }));
+        let after = request_snapshot(&mut stream);
+
+        assert_eq!(plan.targets.len(), 2);
+        assert!(plan.targets.iter().all(|server| server.pid != newest));
+        let Reply::Swept(result) = swept else {
+            panic!("expected a Sweep result, got {swept:?}");
+        };
+        assert_eq!(result.stopped.len(), 2, "{result:?}");
+        assert!(result.failed.is_empty(), "{result:?}");
+        let remaining: Vec<u32> = after
+            .servers
+            .iter()
+            .filter(|server| server.cwd.as_deref() == Some(project_cwd.as_str()))
+            .map(|server| server.pid)
+            .collect();
+        assert_eq!(remaining, vec![newest]);
+        for helper in &mut helpers {
+            let is_newest = helper.pid() == newest;
+            assert_eq!(helper.has_exited_within(EXIT_TIMEOUT), !is_newest);
+        }
+    }
+
+    #[test]
+    fn planning_alone_stops_nothing() {
+        let project = tempfile::tempdir().unwrap();
+        let project_path = std::fs::canonicalize(project.path()).unwrap();
+        let mut helpers: Vec<ChildListener> = (0..2)
+            .map(|_| ChildListener::start_in(&project_path))
+            .collect();
+        let agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        let targets: Vec<StopRequest> = helpers
+            .iter()
+            .map(|helper| {
+                let server = wait_for_server(&mut stream, helper.pid());
+                StopRequest {
+                    pid: server.pid,
+                    started_at: server.started_at,
+                }
+            })
+            .collect();
+
+        let planned = send(
+            &mut stream,
+            Request::SweepPlan(SweepSelection::Checked { targets }),
+        );
+
+        assert!(matches!(planned, Reply::SweepPlanned(ref plan) if plan.targets.len() == 2));
+        assert!(helpers.iter_mut().all(ChildListener::is_running));
     }
 }

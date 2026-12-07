@@ -5,5 +5,7 @@ import type { PresetStopped } from "./PresetStopped";
 import type { ProtocolError } from "./ProtocolError";
 import type { Snapshot } from "./Snapshot";
 import type { Stopped } from "./Stopped";
+import type { SweepPlan } from "./SweepPlan";
+import type { SweepResult } from "./SweepResult";
 
-export type Reply = { "kind": "hello", "data": AgentHello } | { "kind": "snapshot", "data": Snapshot } | { "kind": "stopped", "data": Stopped } | { "kind": "preset_started", "data": PresetStartResult } | { "kind": "preset_stopped", "data": PresetStopped } | { "kind": "error", "data": ProtocolError };
+export type Reply = { "kind": "hello", "data": AgentHello } | { "kind": "snapshot", "data": Snapshot } | { "kind": "stopped", "data": Stopped } | { "kind": "preset_started", "data": PresetStartResult } | { "kind": "preset_stopped", "data": PresetStopped } | { "kind": "sweep_planned", "data": SweepPlan } | { "kind": "swept", "data": SweepResult } | { "kind": "error", "data": ProtocolError };

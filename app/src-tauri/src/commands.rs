@@ -2,11 +2,12 @@ use std::process::Command;
 
 use leftlit_core::protocol::{
     PresetName, PresetStartRequest, PresetStartResult, PresetStopped, Reply, Request, StopRequest,
-    Stopped,
+    Stopped, SweepPlan, SweepRequest, SweepResult, SweepSelection,
 };
 use tauri::{AppHandle, State};
 
 use crate::host::{HostView, LocalHost, RequestFailure};
+use crate::{popover, table_window};
 
 const FALLBACK_LOCALE: &str = "en";
 
@@ -75,6 +76,46 @@ pub async fn stop_preset(
         Reply::PresetStopped(stopped) => Ok(stopped),
         other => Err(RequestFailure::unexpected(&other)),
     }
+}
+
+/// Lists what a Sweep would stop and the memory it frees; stops nothing.
+#[tauri::command]
+pub async fn plan_sweep(
+    host: State<'_, LocalHost>,
+    selection: SweepSelection,
+) -> Result<SweepPlan, RequestFailure> {
+    match host.change(Request::SweepPlan(selection)).await? {
+        Reply::SweepPlanned(plan) => Ok(plan),
+        other => Err(RequestFailure::unexpected(&other)),
+    }
+}
+
+/// Stops the targets the user confirmed from a plan.
+#[tauri::command]
+pub async fn sweep(
+    host: State<'_, LocalHost>,
+    targets: Vec<StopRequest>,
+) -> Result<SweepResult, RequestFailure> {
+    match host
+        .change(Request::Sweep(SweepRequest { targets }))
+        .await?
+    {
+        Reply::Swept(result) => Ok(result),
+        other => Err(RequestFailure::unexpected(&other)),
+    }
+}
+
+#[tauri::command]
+pub fn open_table_window(app: AppHandle) -> Result<(), String> {
+    table_window::open(&app).map_err(|error| format!("cannot open the table window: {error}"))
+}
+
+/// Closes the table window and opens the popover in its place.
+#[tauri::command]
+pub fn back_to_popover(app: AppHandle) -> Result<(), String> {
+    table_window::close(&app).map_err(|error| format!("cannot close the table window: {error}"))?;
+    popover::show(&app);
+    Ok(())
 }
 
 fn expect_start_result(reply: Reply) -> Result<PresetStartResult, RequestFailure> {

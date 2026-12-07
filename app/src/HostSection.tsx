@@ -16,9 +16,13 @@ import type { Server } from './protocol/Server';
 import type { Snapshot } from './protocol/Snapshot';
 import { PresetSection } from './PresetSection';
 import { ServerRow } from './ServerRow';
+import { useSweep } from './SweepDialog';
+import type { SweepSelection } from './protocol/SweepSelection';
 
 export const HostSection = ({ view, isShowingAll }: { view: HostView; isShowingAll: boolean }) => {
   const t = useTranslate();
+  // Lives above the server list so a running Sweep keeps its sheet when the list changes.
+  const { begin: beginSweep, dialog: sweepDialog } = useSweep();
   return (
     <Section padding={3} dividers={['bottom']}>
       <Stack gap={2}>
@@ -26,7 +30,8 @@ export const HostSection = ({ view, isShowingAll }: { view: HostView; isShowingA
           <Heading level={5}>{t('hostThisMac')}</Heading>
           <HostStatus view={view} />
         </Stack>
-        {view.status === 'connected' && <HostServers snapshot={view.snapshot} isShowingAll={isShowingAll} />}
+        {sweepDialog}
+        {view.status === 'connected' && <HostServers snapshot={view.snapshot} isShowingAll={isShowingAll} onSweep={beginSweep} />}
       </Stack>
     </Section>
   );
@@ -67,7 +72,15 @@ const HostStatus = ({ view }: { view: HostView }) => {
 
 const byMemoryDescending = (left: Server, right: Server) => right.memory_bytes - left.memory_bytes;
 
-const HostServers = ({ snapshot, isShowingAll }: { snapshot: Snapshot; isShowingAll: boolean }) => {
+const HostServers = ({
+  snapshot,
+  isShowingAll,
+  onSweep,
+}: {
+  snapshot: Snapshot;
+  isShowingAll: boolean;
+  onSweep: (selection: SweepSelection) => void;
+}) => {
   const t = useTranslate();
   const serverByPid = new Map(snapshot.servers.map((server) => [server.pid, server]));
   const groupedPids = new Set(snapshot.duplicate_groups.flatMap((group) => group.pids));
@@ -97,9 +110,12 @@ const HostServers = ({ snapshot, isShowingAll }: { snapshot: Snapshot; isShowing
   }
   return (
     <Stack gap={2}>
+      {groups.length > 0 && (
+        <Button variant="primary" label={t('sweepKeepNewestAll')} onClick={() => onSweep({ kind: 'keep_newest', cwd: null })} />
+      )}
       {presetSection}
       {groups.map((group) => (
-        <DuplicateGroupBlock key={group.cwd} group={group}>
+        <DuplicateGroupBlock key={group.cwd} group={group} onSweep={onSweep}>
           {group.pids.flatMap((pid) => {
             const server = serverByPid.get(pid);
             return server ? [row(server)] : [];
@@ -120,7 +136,15 @@ const HostServers = ({ snapshot, isShowingAll }: { snapshot: Snapshot; isShowing
   );
 };
 
-const DuplicateGroupBlock = ({ group, children }: { group: DuplicateGroup; children: ReactNode }) => {
+const DuplicateGroupBlock = ({
+  group,
+  onSweep,
+  children,
+}: {
+  group: DuplicateGroup;
+  onSweep: (selection: SweepSelection) => void;
+  children: ReactNode;
+}) => {
   const t = useTranslate();
   const locale = useLocale();
   return (
@@ -132,6 +156,9 @@ const DuplicateGroupBlock = ({ group, children }: { group: DuplicateGroup; child
           <Text type="supporting" color="secondary">
             {t('duplicateGroupWaste', { memory: formatBytes(locale, group.redundant_memory_bytes) })}
           </Text>
+        </Stack>
+        <Stack direction="horizontal" hAlign="end">
+          <Button variant="secondary" size="sm" label={t('sweepKeepNewest')} onClick={() => onSweep({ kind: 'keep_newest', cwd: group.cwd })} />
         </Stack>
         <List density="compact" hasDividers>
           {children}

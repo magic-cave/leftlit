@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Bumped on any change an older peer cannot read.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -28,6 +28,28 @@ pub enum Request {
     PresetStop(PresetName),
     /// Stops the Preset if it runs, then starts it like `preset_start`.
     PresetRestart(PresetStartRequest),
+    /// Which Leftovers a Sweep would stop, from the latest sample; nothing is stopped.
+    SweepPlan(SweepSelection),
+    /// Stops the confirmed targets of a plan, each like `stop`.
+    Sweep(SweepRequest),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum SweepSelection {
+    /// Every member of each Duplicate group but its newest; only the group started from `cwd`
+    /// when it is set.
+    KeepNewest { cwd: Option<String> },
+    /// The Leftovers the user checked, with the start times the user saw.
+    Checked { targets: Vec<StopRequest> },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SweepRequest {
+    /// From a `sweep_plan` reply, so each target is checked against the start time the user saw.
+    pub targets: Vec<StopRequest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -80,6 +102,8 @@ pub enum Reply {
     Stopped(Stopped),
     PresetStarted(PresetStartResult),
     PresetStopped(PresetStopped),
+    SweepPlanned(SweepPlan),
+    Swept(SweepResult),
     Error(ProtocolError),
 }
 
@@ -196,6 +220,29 @@ pub struct PortConflict {
     pub port: u16,
     pub pid: u32,
     pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SweepPlan {
+    /// Never a Preset's server, another user's process, or the Agent or its ancestors.
+    pub targets: Vec<Server>,
+    #[ts(type = "number")]
+    pub freed_memory_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SweepResult {
+    pub stopped: Vec<Stopped>,
+    pub failed: Vec<SweepFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SweepFailure {
+    pub pid: u32,
+    pub error: ProtocolError,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -317,7 +364,7 @@ mod tests {
 
         assert_eq!(
             line,
-            "{\"id\":7,\"method\":\"hello\",\"params\":{\"client_version\":\"0.1.0\",\"protocol_version\":4}}\n"
+            "{\"id\":7,\"method\":\"hello\",\"params\":{\"client_version\":\"0.1.0\",\"protocol_version\":5}}\n"
         );
         assert_eq!(decode_line::<ClientMessage>(&line).unwrap(), message);
     }
