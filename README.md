@@ -1,0 +1,48 @@
+# Leftlit
+
+A macOS menu bar app for the dev servers you left running — on this Mac and on your other machines.
+
+> **Status: early development.** v1 is being built in the open. The menu bar app and its Agent run, but there is no release to install yet.
+
+## How Leftlit differs
+
+Port tools such as LeftOpen, strayport, Portreaper, PortKiller and Port Pilot show what listens on the Mac in front of you and let you kill it. Leftlit v1 is built for a different day (most of this list is still in progress):
+
+- **Every machine, one menu.** Add a remote host by its SSH alias (for example a headless Linux box) and its servers appear next to this Mac's. Leftlit installs and upgrades its Agent there for you.
+- **Start servers, not just stop them.** Define Presets (command, folder, expected ports, environment) and switch them on and off. They keep running when the app quits.
+- **See what is wasted.** Servers started from the same folder are grouped as duplicates, with memory counted for each server and its child processes, so a Vite pushed to 5174 and forgotten stands out. Clean them up one by one or in one confirmed sweep.
+- **Light and dark.** The popover follows the system appearance and language (English, Korean).
+
+## How it works
+
+Each machine (a **Host**) runs one Leftlit **Agent** as a user service: a LaunchAgent on macOS, a systemd user unit on Linux. The Agent watches TCP listeners, owns the processes of your Presets, and answers only on a Unix socket readable by you alone (`~/.local/state/leftlit/agent.sock`). The app reaches this Mac's Agent through that socket and a remote Agent through `ssh <alias> leftlit-agent bridge`, so authentication is your existing SSH setup. The Agent opens no network port.
+
+Design decisions live in [`docs/adr/`](docs/adr/) and the vocabulary in [`GLOSSARY.md`](GLOSSARY.md).
+
+## Build from source
+
+Requirements: macOS, [rustup](https://rustup.rs) (the toolchain version is pinned in `rust-toolchain.toml`), Node.js 24, pnpm 11, and [just](https://github.com/casey/just).
+
+```sh
+cd app && pnpm install && cd ..
+just check          # core and Agent: fmt, clippy, tests; UI typecheck
+just check-app      # menu bar app crate
+just bundle-debug   # builds target/debug/bundle/macos/Leftlit.app
+```
+
+On first launch the app registers its bundled Agent as the LaunchAgent `com.magiccave.leftlit.agent`. To remove it:
+
+```sh
+launchctl bootout gui/$(id -u)/com.magiccave.leftlit.agent
+rm ~/Library/LaunchAgents/com.magiccave.leftlit.agent.plist
+```
+
+The Linux Agent alone builds with `cargo build -p leftlit-agent --release`.
+
+## Contributing
+
+Issues and pull requests are welcome. Before your first pull request is merged, the CLA bot asks you to sign the [Contributor License Agreement](CLA.md) by leaving a comment; you keep the copyright in your work.
+
+## License
+
+[GPL-3.0](LICENSE) © Magic Cave
