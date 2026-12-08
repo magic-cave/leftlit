@@ -4,6 +4,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Switch } from '@astryxdesign/core/Switch';
+import { Token } from '@astryxdesign/core/Token';
 import { useState, type ReactNode } from 'react';
 import { openLogWindow, openPort, openSettingsWindow, openTableWindow, quitApp, refreshHost, restartPreset, startPreset, stopPreset, stopServer } from '../agent';
 import { folderName, formatBytes, formatUptime, serverTitle, shortenPath } from '../format';
@@ -151,12 +152,19 @@ const HostTabs = ({ hosts, selectedId, onSelect }: { hosts: HostEntry[]; selecte
   );
 };
 
+const QuietButton = ({ label, onClick }: { label: string; onClick: () => void }) => (
+  <button type="button" className="lx-btn" onClick={onClick}>
+    {label}
+  </button>
+);
+
 const HostBlock = ({ host, isShowingAll, onSweep, hasHead }: { host: HostEntry; isShowingAll: boolean; onSweep: SweepHost; hasHead: boolean }) => {
   const t = useTranslate();
   const locale = useLocale();
   const name = hostName(t, host);
   const snapshot = connectedSnapshot(host);
   const retry = () => void refreshHost(host.id).catch(logFailure('Refreshing the Host'));
+  const openSettings = () => void openSettingsWindow().catch(logFailure('Opening the settings window'));
 
   if (host.view.status === 'unreachable') {
     return (
@@ -171,11 +179,22 @@ const HostBlock = ({ host, isShowingAll, onSweep, hasHead }: { host: HostEntry; 
       </section>
     );
   }
+  const lingerWarning = host.linger_command && (
+    <IconButton
+      variant="ghost"
+      size="sm"
+      icon={<Icon icon="warning" color="warning" />}
+      label={t('lingerWarning', { name })}
+      tooltip={t('lingerWarning', { name })}
+      onClick={openSettings}
+    />
+  );
   return (
     <section className="lx-host">
       {hasHead && (
         <div className="lx-host-head">
           <span className="lx-host-name">{name}</span>
+          {lingerWarning}
           <span className="lx-spacer" />
           {snapshot && (
             <span className="lx-host-meta">
@@ -184,12 +203,12 @@ const HostBlock = ({ host, isShowingAll, onSweep, hasHead }: { host: HostEntry; 
           )}
         </div>
       )}
-      {host.linger_command && (
-        <div className="lx-note" title={t('lingerHint', { command: host.linger_command })}>
+      {!hasHead && host.linger_command && (
+        <div className="lx-note">
           <Icon icon="warning" size="xsm" color="warning" />
           <span className="lx-truncate">{t('lingerWarning', { name })}</span>
           <span className="lx-spacer" />
-          <Button variant="secondary" size="sm" label="해결 방법" onClick={() => void openSettingsWindow().catch(logFailure('Opening the settings window'))} />
+          <QuietButton label="해결 방법" onClick={openSettings} />
         </div>
       )}
       {!snapshot && <div className="lx-empty">{t('agentConnecting')}</div>}
@@ -225,7 +244,7 @@ const HostRows = ({
       ))}
       {hasLeftovers && <div className="lx-group-label">{t('leftoverServers')}</div>}
       {snapshot.duplicate_groups.map((group) => (
-        <DuplicateLines key={group.cwd} host={host} group={group} snapshot={snapshot} onSweep={onSweep} />
+        <DuplicateLine key={group.cwd} host={host} group={group} snapshot={snapshot} onSweep={onSweep} />
       ))}
       {loneLeftovers.map((server) => (
         <ServerLine key={server.pid} host={host} server={server} snapshot={snapshot} />
@@ -237,42 +256,7 @@ const HostRows = ({
   );
 };
 
-const DuplicateLines = ({
-  host,
-  group,
-  snapshot,
-  onSweep,
-}: {
-  host: HostEntry;
-  group: DuplicateGroup;
-  snapshot: Snapshot;
-  onSweep: (selection: SweepSelection) => void;
-}) => {
-  const t = useTranslate();
-  const locale = useLocale();
-  const servers = group.pids.flatMap((pid) => snapshot.servers.find((server) => server.pid === pid) ?? []);
-  const newestStart = Math.max(...servers.map((server) => server.started_at));
-  return (
-    <>
-      <div className="lx-dup-head">
-        <Icon icon="warning" size="xsm" color="warning" />
-        <span className="lx-row-name">{folderName(group.cwd)}</span>
-        <span className="lx-row-tag lx-num lx-truncate">
-          {group.pids.length}개 중복 · {formatBytes(locale, group.redundant_memory_bytes)}
-        </span>
-        <span className="lx-spacer" />
-        <Button variant="secondary" size="sm" label={t('sweepKeepNewest')} onClick={() => onSweep({ kind: 'keep_newest', cwd: group.cwd })} />
-      </div>
-      <div className="lx-dup-children">
-        {servers.map((server) => (
-          <ServerLine key={server.pid} host={host} server={server} snapshot={snapshot} isInGroup isNewest={server.started_at === newestStart} />
-        ))}
-      </div>
-    </>
-  );
-};
-
-const Ports = ({ host, ports, openPorts }: { host: HostEntry; ports: number[]; openPorts?: number[] }) => (
+const Ports = ({ host, ports, openPorts, moreCount = 0 }: { host: HostEntry; ports: number[]; openPorts?: number[]; moreCount?: number }) => (
   <span className="lx-ports">
     {ports.map((port) => (
       <button
@@ -285,8 +269,59 @@ const Ports = ({ host, ports, openPorts }: { host: HostEntry; ports: number[]; o
         :{port}
       </button>
     ))}
+    {moreCount > 0 && <span className="lx-more">+{moreCount}</span>}
   </span>
 );
+
+/** One row for the whole Duplicate group; its Leftovers show only when it is opened. */
+const DuplicateLine = ({
+  host,
+  group,
+  snapshot,
+  onSweep,
+}: {
+  host: HostEntry;
+  group: DuplicateGroup;
+  snapshot: Snapshot;
+  onSweep: (selection: SweepSelection) => void;
+}) => {
+  const t = useTranslate();
+  const locale = useLocale();
+  const [isOpen, setIsOpen] = useState(false);
+  const servers = group.pids.flatMap((pid) => snapshot.servers.find((server) => server.pid === pid) ?? []);
+  const newestStart = Math.max(...servers.map((server) => server.started_at));
+  const newest = servers.find((server) => server.started_at === newestStart);
+  const totalBytes = servers.reduce((total, server) => total + server.memory_bytes, 0);
+  return (
+    <>
+      <div className="lx-row">
+        <button type="button" className="lx-row-main" aria-expanded={isOpen} onClick={() => setIsOpen((current) => !current)}>
+          <span className="lx-row-name lx-truncate">{folderName(group.cwd)}</span>
+          <Token size="sm" color="yellow" label={`중복 ${group.pids.length}`} />
+          <Icon icon={isOpen ? 'chevronDown' : 'chevronRight'} size="xsm" color="secondary" />
+        </button>
+        <span className="lx-row-actions" />
+        <Ports host={host} ports={newest ? newest.ports : []} moreCount={servers.length - 1} />
+        <span className="lx-mem">{formatBytes(locale, totalBytes)}</span>
+        <span className="lx-row-tail" />
+      </div>
+      {isOpen && (
+        <div className="lx-dup-children">
+          {servers.map((server) => (
+            <ServerLine key={server.pid} host={host} server={server} snapshot={snapshot} isInGroup isNewest={server.started_at === newestStart} />
+          ))}
+          <div className="lx-dup-foot">
+            <span className="lx-num">
+              예전 것 {servers.length - 1}개가 {formatBytes(locale, group.redundant_memory_bytes)} 사용
+            </span>
+            <span className="lx-spacer" />
+            <QuietButton label={t('sweepKeepNewest')} onClick={() => onSweep({ kind: 'keep_newest', cwd: group.cwd })} />
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
 
 const Line = ({
   title,
@@ -372,8 +407,8 @@ const ServerLine = ({
             {server.cwd ? `${shortenPath(server.cwd, snapshot.home)} · ` : ''}PID {server.pid} · CPU {server.cpu_percent.toFixed(1)}% · {uptime}
           </div>
           <div className="lx-detail-actions">
-            <Button variant="secondary" size="sm" label={t('copy')} onClick={copy} />
-            {isStoppable && <Button variant="secondary" size="sm" label={t('stop')} clickAction={stop} />}
+            <QuietButton label={t('copy')} onClick={copy} />
+            {isStoppable && <QuietButton label={t('stop')} onClick={() => void stop()} />}
           </div>
         </>
       }
@@ -386,6 +421,8 @@ const PresetLine = ({ host, preset, home }: { host: HostEntry; preset: PresetVie
   const locale = useLocale();
   const { name, command, cwd, ports: expectedPorts } = preset.definition;
   const isLive = preset.pid !== null;
+  // The switch already says on or off, so only the in-between and failed states get a chip.
+  const hasNotableState = preset.state.state === 'starting' || preset.state.state === 'exited';
   const ports = preset.ports.length > 0 ? [...new Set([...preset.ports, ...expectedPorts])] : expectedPorts;
   const showLog = () => void openLogWindow(host.id, name).catch(logFailure('Opening the log window'));
   const restart = () => restartPreset(host.id, name, false).then(() => undefined, logFailure('Restarting the Preset'));
@@ -398,7 +435,7 @@ const PresetLine = ({ host, preset, home }: { host: HostEntry; preset: PresetVie
       title={
         <>
           <span className="lx-row-name lx-truncate">{name}</span>
-          <PresetStateToken state={preset.state} />
+          {hasNotableState && <PresetStateToken state={preset.state} />}
         </>
       }
       hoverActions={
@@ -420,8 +457,8 @@ const PresetLine = ({ host, preset, home }: { host: HostEntry; preset: PresetVie
             {preset.pid !== null && ` · PID ${preset.pid}`}
           </div>
           <div className="lx-detail-actions">
-            <Button variant="secondary" size="sm" label={t('presetLogs')} onClick={showLog} />
-            {isLive && preset.is_defined && <Button variant="secondary" size="sm" label={t('presetRestart')} clickAction={restart} />}
+            <QuietButton label={t('presetLogs')} onClick={showLog} />
+            {isLive && preset.is_defined && <QuietButton label={t('presetRestart')} onClick={() => void restart()} />}
           </div>
         </>
       }
