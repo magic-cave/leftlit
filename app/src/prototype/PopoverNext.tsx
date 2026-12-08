@@ -4,14 +4,12 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Switch } from '@astryxdesign/core/Switch';
-import { Token } from '@astryxdesign/core/Token';
 import { useState, type ReactNode } from 'react';
 import { openLogWindow, openPort, openSettingsWindow, openTableWindow, quitApp, refreshHost, restartPreset, startPreset, stopPreset, stopServer } from '../agent';
 import { folderName, formatBytes, formatUptime, serverTitle, shortenPath } from '../format';
 import type { HostEntry } from '../host/HostEntry';
 import { hostName, lastSeenText } from '../hostScope';
 import { useLocale, useTranslate } from '../i18n';
-import { PresetStateToken } from '../PresetStateToken';
 import type { DuplicateGroup } from '../protocol/DuplicateGroup';
 import type { PresetView } from '../protocol/PresetView';
 import type { Server } from '../protocol/Server';
@@ -151,6 +149,11 @@ const HostTabs = ({ hosts, selectedId, onSelect }: { hosts: HostEntry[]; selecte
     </div>
   );
 };
+
+type Tone = 'on' | 'starting' | 'failed' | 'off' | 'leftover' | 'duplicate' | 'hidden';
+
+/** The mark that makes a line read as a server, in the summary bar's colours. */
+const Dot = ({ tone }: { tone: Tone }) => <i className="lx-dot" data-tone={tone} />;
 
 const QuietButton = ({ label, onClick }: { label: string; onClick: () => void }) => (
   <button type="button" className="lx-btn" onClick={onClick}>
@@ -296,8 +299,9 @@ const DuplicateLine = ({
     <>
       <div className="lx-row">
         <button type="button" className="lx-row-main" aria-expanded={isOpen} onClick={() => setIsOpen((current) => !current)}>
+          <Dot tone="duplicate" />
           <span className="lx-row-name lx-truncate">{folderName(group.cwd)}</span>
-          <Token size="sm" color="yellow" label={`중복 ${group.pids.length}`} />
+          <span className="lx-row-tag">중복 {group.pids.length}</span>
           <Icon icon={isOpen ? 'chevronDown' : 'chevronRight'} size="xsm" color="secondary" />
         </button>
         <span className="lx-row-actions" />
@@ -389,7 +393,10 @@ const ServerLine = ({
             {isNewest && <span className="lx-row-tag">남길 것</span>}
           </>
         ) : (
-          <span className="lx-row-name lx-truncate">{serverTitle(server)}</span>
+          <>
+            <Dot tone={server.role === 'hidden' ? 'hidden' : 'leftover'} />
+            <span className="lx-row-name lx-truncate">{serverTitle(server)}</span>
+          </>
         )
       }
       ports={<Ports host={host} ports={server.ports} />}
@@ -421,8 +428,17 @@ const PresetLine = ({ host, preset, home }: { host: HostEntry; preset: PresetVie
   const locale = useLocale();
   const { name, command, cwd, ports: expectedPorts } = preset.definition;
   const isLive = preset.pid !== null;
-  // The switch already says on or off, so only the in-between and failed states get a chip.
-  const hasNotableState = preset.state.state === 'starting' || preset.state.state === 'exited';
+  const { state } = preset;
+  const tone: Tone = state.state === 'running' ? 'on' : state.state === 'starting' ? 'starting' : state.state === 'exited' ? 'failed' : 'off';
+  // The switch already says on or off, so only the in-between and failed states are spelled out.
+  const stateNote =
+    state.state === 'starting'
+      ? t('presetStateStarting')
+      : state.state === 'exited'
+        ? state.code === null
+          ? t('presetStateExitedUnknown')
+          : t('presetStateExited', { code: state.code })
+        : null;
   const ports = preset.ports.length > 0 ? [...new Set([...preset.ports, ...expectedPorts])] : expectedPorts;
   const showLog = () => void openLogWindow(host.id, name).catch(logFailure('Opening the log window'));
   const restart = () => restartPreset(host.id, name, false).then(() => undefined, logFailure('Restarting the Preset'));
@@ -434,8 +450,13 @@ const PresetLine = ({ host, preset, home }: { host: HostEntry; preset: PresetVie
       isQuiet={!isLive}
       title={
         <>
+          <Dot tone={tone} />
           <span className="lx-row-name lx-truncate">{name}</span>
-          {hasNotableState && <PresetStateToken state={preset.state} />}
+          {stateNote && (
+            <span className="lx-row-tag" data-tone={tone}>
+              {stateNote}
+            </span>
+          )}
         </>
       }
       hoverActions={
