@@ -1,6 +1,7 @@
 name: Release
 
-# A `v*` tag builds, publishes the GitHub Release and updates the Homebrew cask.
+# A `v*` tag builds and publishes the GitHub Release, with the rendered Homebrew cask as an asset;
+# magic-cave/homebrew-tap copies that cask on its own schedule, so no token crosses repositories.
 # Running it by hand builds the same artifacts as a dry run and publishes nothing.
 on:
   push:
@@ -81,33 +82,5 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --title "Leftlit $VERSION" --notes "Install with \`brew install --cask magic-cave/tap/leftlit\`. The app is not signed by Apple; see the README for the first launch. The \`leftlit-agent\` archives are the Linux Agent the app installs on remote hosts." \
-            dist/*.zip dist/*.tar.gz dist/SHA256SUMS
+            dist/*.zip dist/*.tar.gz dist/SHA256SUMS dist/leftlit.rb
 
-  tap:
-    name: Update the Homebrew cask
-    if: github.ref_type == 'tag'
-    needs: [build, publish]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: release
-          path: dist
-      - uses: actions/checkout@v7.0.1
-        with:
-          repository: magic-cave/homebrew-tap
-          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
-          path: tap
-      - name: Commit the new cask
-        env:
-          VERSION: ${{ needs.build.outputs.version }}
-        working-directory: tap
-        run: |
-          mkdir -p Casks
-          cp ../dist/leftlit.rb Casks/leftlit.rb
-          git config user.name "Magic Cave"
-          git config user.email "hello@magic-cave.com"
-          git add Casks/leftlit.rb
-          git diff --cached --quiet && { echo "The cask is already at $VERSION"; exit 0; }
-          git commit -m "leftlit $VERSION"
-          git push

@@ -2,7 +2,7 @@
 
 A macOS menu bar app for the dev servers you left running — on this Mac and on your other machines.
 
-> **Status: early development.** v1 is being built in the open. The menu bar app and its Agent run, but there is no release to install yet.
+> **Status: early development.** v1 is being built in the open; expect rough edges.
 
 ## How Leftlit differs
 
@@ -12,6 +12,25 @@ Port tools such as LeftOpen, strayport, Portreaper, PortKiller and Port Pilot sh
 - **Start servers, not just stop them.** Define Presets (command, folder, expected ports, environment) in the app or by hand in `~/.config/leftlit/presets.toml`, switch them on and off, and follow their logs live. They keep running when the app quits.
 - **See what is wasted.** Servers started from the same folder are grouped as duplicates, with memory counted for each server and its child processes, so a Vite pushed to 5174 and forgotten stands out. Clean them up one by one or in one confirmed sweep.
 - **Light and dark.** The popover follows the system appearance and language (English, Korean).
+
+## Install
+
+Requires macOS 13 or later (Apple silicon or Intel) and [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask magic-cave/tap/leftlit
+```
+
+Leftlit is not signed or notarized by Apple, so macOS blocks the first launch. Either clear the download flag once:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Leftlit.app
+open /Applications/Leftlit.app
+```
+
+or open Leftlit, close the warning, and choose **Open Anyway** under System Settings → Privacy & Security.
+
+To watch another machine, open Settings → Hosts → Add Host and enter the alias you use with `ssh` (for example `n97`). Leftlit uploads its Linux Agent (x86_64 or aarch64) there and runs it as a systemd user service. Remote hosts need Linux with systemd; turn on lingering (`sudo loginctl enable-linger $USER`) so the Agent keeps running after you log out.
 
 ## How it works
 

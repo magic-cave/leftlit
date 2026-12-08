@@ -1,4 +1,4 @@
-# Rendered by scripts/package-release.sh for each release and copied to magic-cave/homebrew-tap.
+# Rendered by scripts/package-release.sh, attached to each release, and copied by magic-cave/homebrew-tap.
 cask "leftlit" do
   version "@VERSION@"
   sha256 "@SHA256@"
