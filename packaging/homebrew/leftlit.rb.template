@@ -1,0 +1,40 @@
+# Rendered by scripts/package-release.sh for each release and copied to magic-cave/homebrew-tap.
+cask "leftlit" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/magic-cave/leftlit/releases/download/v#{version}/Leftlit-#{version}-universal.zip"
+  name "Leftlit"
+  desc "Menu bar app for the dev servers left running on this Mac and remote hosts"
+  homepage "https://github.com/magic-cave/leftlit"
+
+  depends_on macos: ">= :ventura"
+
+  app "Leftlit.app"
+
+  # The Agent and its Preset servers keep running when the app quits, so uninstalling stops the
+  # Agent's LaunchAgent; the Preset servers it started keep running until stopped by hand.
+  uninstall launchctl: [
+              "com.magiccave.leftlit.agent",
+              "com.magiccave.leftlit.app",
+            ],
+            quit:      "com.magiccave.leftlit",
+            delete:    [
+              "~/Library/LaunchAgents/com.magiccave.leftlit.agent.plist",
+              "~/Library/LaunchAgents/com.magiccave.leftlit.app.plist",
+            ]
+
+  zap trash: [
+    "~/.config/leftlit",
+    "~/.local/state/leftlit",
+    "~/Library/Application Support/com.magiccave.leftlit",
+    "~/Library/Caches/com.magiccave.leftlit",
+    "~/Library/WebKit/com.magiccave.leftlit",
+  ]
+
+  caveats <<~EOS
+    Leftlit is not signed or notarized by Apple. Before the first launch, run:
+      xattr -dr com.apple.quarantine "#{appdir}/Leftlit.app"
+    or open it once and allow it under System Settings → Privacy & Security.
+  EOS
+end
