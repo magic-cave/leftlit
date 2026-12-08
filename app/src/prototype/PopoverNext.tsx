@@ -220,7 +220,14 @@ const HostBlock = ({ host, isShowingAll, onSweep, hasHead }: { host: HostEntry; 
   );
 };
 
-const byMemoryDescending = (left: Server, right: Server) => right.memory_bytes - left.memory_bytes;
+const GroupLabel = ({ title, count }: { title: string; count: number }) => (
+  <div className="lx-group-label">
+    {title}
+    <small>{count}</small>
+  </div>
+);
+
+const byMemoryDescending =(left: Server, right: Server) => right.memory_bytes - left.memory_bytes;
 
 const HostRows = ({
   host,
@@ -238,21 +245,22 @@ const HostRows = ({
   const loneLeftovers = snapshot.servers.filter((server) => server.role === 'leftover' && !groupedPids.has(server.pid)).sort(byMemoryDescending);
   const hidden = snapshot.servers.filter((server) => server.role === 'hidden').sort(byMemoryDescending);
   const hasLeftovers = snapshot.duplicate_groups.length > 0 || loneLeftovers.length > 0;
+  const leftoverCount = groupedPids.size + loneLeftovers.length;
 
   return (
     <>
-      {snapshot.presets.length > 0 && <div className="lx-group-label">{t('presets')}</div>}
+      {snapshot.presets.length > 0 && <GroupLabel title={t('presets')} count={snapshot.presets.length} />}
       {snapshot.presets.map((preset) => (
         <PresetLine key={preset.definition.name} host={host} preset={preset} home={snapshot.home} />
       ))}
-      {hasLeftovers && <div className="lx-group-label">{t('leftoverServers')}</div>}
+      {hasLeftovers && <GroupLabel title={t('leftoverServers')} count={leftoverCount} />}
       {snapshot.duplicate_groups.map((group) => (
         <DuplicateLine key={group.cwd} host={host} group={group} snapshot={snapshot} onSweep={onSweep} />
       ))}
       {loneLeftovers.map((server) => (
         <ServerLine key={server.pid} host={host} server={server} snapshot={snapshot} />
       ))}
-      {isShowingAll && hidden.length > 0 && <div className="lx-group-label">{t('hiddenListeners')}</div>}
+      {isShowingAll && hidden.length > 0 && <GroupLabel title={t('hiddenListeners')} count={hidden.length} />}
       {isShowingAll && hidden.map((server) => <ServerLine key={server.pid} host={host} server={server} snapshot={snapshot} />)}
       {!hasLeftovers && snapshot.presets.length === 0 && <div className="lx-empty">{t('noServers')}</div>}
     </>
