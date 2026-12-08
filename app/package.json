@@ -5,6 +5,7 @@
   "packageManager": "pnpm@11.28.2",
   "scripts": {
     "dev": "vite",
+    "prototype": "vite --config vite.prototype.config.ts",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "stage-agent": "bash ../scripts/stage-agent.sh",

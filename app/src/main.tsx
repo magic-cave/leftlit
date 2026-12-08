@@ -7,6 +7,8 @@ import { fetchSystemLocale } from './agent';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { App, type AppView } from './App';
 import { toLocale } from './i18n';
+import { Compare } from './prototype/Compare';
+import { readMode, readVariant } from './prototype/variant';
 
 const readLocale = () =>
   fetchSystemLocale().catch((error: unknown) => {
@@ -36,15 +38,19 @@ const readLogTarget = (): { hostId: string; presetName: string } => {
   return { hostId, presetName };
 };
 
-const view = readView();
-
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html is missing #root');
 
-void readLocale().then((languageTag) => {
-  createRoot(root).render(
-    <StrictMode>
-      <App locale={toLocale(languageTag)} view={view} />
-    </StrictMode>,
-  );
-});
+// PROTOTYPE: `/?window=compare` shows the current and the redrawn screens side by side.
+if (new URLSearchParams(window.location.search).get('window') === 'compare') {
+  createRoot(root).render(<Compare />);
+} else {
+  const view = readView();
+  void readLocale().then((languageTag) => {
+    createRoot(root).render(
+      <StrictMode>
+        <App locale={toLocale(languageTag)} view={view} variant={readVariant()} mode={readMode()} />
+      </StrictMode>,
+    );
+  });
+}
