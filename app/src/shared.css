@@ -28,3 +28,6 @@
 .ll-titlebar { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 0 16px; min-block-size: 48px; box-sizing: border-box; border-block-end: 1px solid var(--color-border); }
 .ll-title { font-size: 14px; font-weight: 600; }
 .ll-titlebar-meta { font-size: 12px; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+
+/* A long Sweep list scrolls inside the sheet so its buttons stay on screen in the 480px popover. */
+.ll-sweep-targets { max-block-size: 40vh; overflow-y: auto; }

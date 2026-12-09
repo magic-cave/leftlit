@@ -7,6 +7,7 @@ import { Spinner } from '@astryxdesign/core/Spinner';
 import { Stack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { useRef, useState, type ReactNode } from 'react';
+import './shared.css';
 import { planSweep, sweep } from './agent';
 import { formatBytes, serverTitle } from './format';
 import { useLocale, useTranslate } from './i18n';
@@ -163,18 +164,20 @@ const SweepSheet = ({
         <Stack gap={2}>
           <DialogHeader title={t('sweepConfirmTitle', { count })} subtitle={t('sweepFreed', { memory: formatBytes(locale, totalFreed(plans)) })} />
           {skippedBanner}
-          {plans.map(({ hostId, hostName, plan }) => (
-            <List key={hostId} header={plans.length > 1 ? hostName : undefined} density="compact" hasDividers>
-              {plan.targets.map((server) => (
-                <Item
-                  key={server.pid}
-                  label={t('sweepTarget', { project: serverTitle(server), pid: server.pid })}
-                  description={server.ports.map((port) => `:${port}`).join(' ')}
-                  endContent={<Text type="supporting">{formatBytes(locale, server.memory_bytes)}</Text>}
-                />
-              ))}
-            </List>
-          ))}
+          <div className="ll-sweep-targets">
+            {plans.map(({ hostId, hostName, plan }) => (
+              <List key={hostId} header={plans.length > 1 ? hostName : undefined} density="compact" hasDividers>
+                {plan.targets.map((server) => (
+                  <Item
+                    key={server.pid}
+                    label={t('sweepTarget', { project: serverTitle(server), pid: server.pid })}
+                    description={server.ports.map((port) => `:${port}`).join(' ')}
+                    endContent={<Text type="supporting">{formatBytes(locale, server.memory_bytes)}</Text>}
+                  />
+                ))}
+              </List>
+            ))}
+          </div>
           <Stack direction="horizontal" gap={1} hAlign="end">
             <Button variant="secondary" label={t('cancel')} isDisabled={isRunning} onClick={onClose} />
             <Button variant="destructive" label={t('sweepConfirm', { count })} isLoading={isRunning} onClick={() => onConfirm(plans, skipped)} />
