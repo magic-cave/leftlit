@@ -8,6 +8,7 @@ mod hosts;
 mod launch_agent;
 mod log_follow;
 mod login_item;
+mod placement;
 mod popover;
 mod remote_install;
 mod transport;
