@@ -1803,7 +1803,7 @@ dependencies = [
 
 [[package]]
 name = "leftlit-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "leftlit-core",
@@ -1819,7 +1819,7 @@ dependencies = [
 
 [[package]]
 name = "leftlit-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "leftlit-core",
  "libc",
@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "leftlit-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
