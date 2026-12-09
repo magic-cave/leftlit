@@ -6,7 +6,7 @@ import { stopServer } from './agent';
 import { formatBytes, formatUptime, serverTitle, shortenPath, uptimeSeconds } from './format';
 import { useScopedHost } from './hostScope';
 import { useLocale, useTranslate } from './i18n';
-import { Line, LineDetail, Ports, SmallButton } from './PopoverLine';
+import { AllPorts, Line, LineDetail, Ports, SmallButton } from './PopoverLine';
 import type { Server } from './protocol/Server';
 import type { Snapshot } from './protocol/Snapshot';
 import { describeFailure } from './requestFailure';
@@ -81,6 +81,7 @@ export const ServerLine = ({ server, snapshot, groupMember }: { server: Server; 
         <LineDetail
           command={server.command_line}
           facts={facts}
+          ports={<AllPorts ports={server.ports} />}
           actions={
             <>
               <SmallButton label={t('copy')} onClick={copy} />

@@ -2,7 +2,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { useState } from 'react';
 import { folderName, formatBytes } from './format';
 import { useLocale, useTranslate } from './i18n';
-import { Line, Ports, SmallButton } from './PopoverLine';
+import { INLINE_PORT_LIMIT, Line, Ports, SmallButton } from './PopoverLine';
 import type { DuplicateGroup } from './protocol/DuplicateGroup';
 import type { Snapshot } from './protocol/Snapshot';
 import type { SweepSelection } from './protocol/SweepSelection';
@@ -42,7 +42,7 @@ export const DuplicateLine = ({
           <Icon icon={isOpen ? 'chevronDown' : 'chevronRight'} size="xsm" color="secondary" />
         </>
       }
-      ports={<Ports ports={newest?.ports ?? []} moreCount={olderCount} />}
+      ports={<Ports ports={newest?.ports.slice(0, INLINE_PORT_LIMIT) ?? []} moreCount={olderCount} />}
       memory={formatBytes(locale, totalBytes)}
       opened={
         <>

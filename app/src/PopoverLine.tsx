@@ -44,13 +44,32 @@ export const Line = ({ title, isOpen, onToggle, ports, memory, opened, isQuiet =
   );
 };
 
-/** Port links that open the server in the browser; `openPorts` dims the expected ports nothing listens on yet. */
-export const Ports = ({ ports, openPorts, moreCount = 0 }: { ports: number[]; openPorts?: number[]; moreCount?: number }) => {
+// Constraint: a 380px row leaves the name too little room once a second port sits beside it.
+export const INLINE_PORT_LIMIT = 1;
+
+/**
+ * Port links that open the server in the browser; `openPorts` dims the expected ports nothing listens on yet.
+ * Ports past `limit` and `moreCount` collapse into one "+N" count.
+ */
+export const Ports = ({
+  ports,
+  openPorts,
+  moreCount = 0,
+  limit = INLINE_PORT_LIMIT,
+}: {
+  ports: number[];
+  openPorts?: number[];
+  moreCount?: number;
+  limit?: number;
+}) => {
   const t = useTranslate();
   const host = useScopedHost();
+  const shown = ports.slice(0, limit);
+  const hidden = ports.slice(limit);
+  const hiddenCount = hidden.length + moreCount;
   return (
     <span className="ll-ports">
-      {ports.map((port) => {
+      {shown.map((port) => {
         const label = t('openInBrowser', { address: browserAddress(host), port });
         return (
           <button
@@ -66,7 +85,11 @@ export const Ports = ({ ports, openPorts, moreCount = 0 }: { ports: number[]; op
           </button>
         );
       })}
-      {moreCount > 0 && <span className="ll-tag">+{moreCount}</span>}
+      {hiddenCount > 0 && (
+        <span className="ll-tag" title={hidden.length > 0 ? hidden.map((port) => `:${port}`).join(' ') : undefined}>
+          +{hiddenCount}
+        </span>
+      )}
     </span>
   );
 };
@@ -77,11 +100,32 @@ export const SmallButton = ({ label, onClick }: { label: string; onClick: () => 
   </button>
 );
 
+/** Every port as a link, for an opened row whose line had room for only some of them. */
+export const AllPorts = ({ ports, openPorts }: { ports: number[]; openPorts?: number[] }) =>
+  ports.length > INLINE_PORT_LIMIT ? (
+    <div className="ll-detail-ports">
+      <Ports ports={ports} openPorts={openPorts} limit={ports.length} />
+    </div>
+  ) : null;
+
 /** The opened row's body: the command line, one line of facts, then the row's actions as words. */
-export const LineDetail = ({ command, facts, notes, actions }: { command: string; facts: string; notes?: ReactNode; actions: ReactNode }) => (
+export const LineDetail = ({
+  command,
+  facts,
+  ports,
+  notes,
+  actions,
+}: {
+  command: string;
+  facts: string;
+  ports?: ReactNode;
+  notes?: ReactNode;
+  actions: ReactNode;
+}) => (
   <>
     <div className="ll-detail-command">{command}</div>
     <div className="ll-detail-facts ll-num">{facts}</div>
+    {ports}
     {notes}
     <div className="ll-detail-actions">{actions}</div>
   </>

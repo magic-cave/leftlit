@@ -8,7 +8,7 @@ import { openLogWindow, restartPreset, startPreset, stopPreset } from './agent';
 import { formatBytes, shortenPath } from './format';
 import { useScopedHost } from './hostScope';
 import { useLocale, useTranslate } from './i18n';
-import { Line, LineDetail, Ports, SmallButton } from './PopoverLine';
+import { AllPorts, Line, LineDetail, Ports, SmallButton } from './PopoverLine';
 import type { PortConflict } from './protocol/PortConflict';
 import type { PresetStartResult } from './protocol/PresetStartResult';
 import type { PresetView } from './protocol/PresetView';
@@ -115,6 +115,7 @@ export const PresetLine = ({ preset, home }: { preset: PresetView; home: string 
         <LineDetail
           command={command}
           facts={facts}
+          ports={<AllPorts ports={ports} openPorts={preset.ports} />}
           notes={
             <>
               {!preset.is_defined && <div className="ll-detail-note">{t('presetUndefined')}</div>}

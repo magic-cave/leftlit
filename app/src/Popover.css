@@ -56,6 +56,8 @@
 .ll-detail { padding: 2px 8px 8px; font-size: 11px; color: var(--color-text-secondary); }
 .ll-detail-command { font-family: var(--font-family-code); font-size: 11px; color: var(--color-text-primary); word-break: break-all; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ll-detail-facts { margin-block-start: 4px; }
+.ll-detail-ports { margin-block-start: 4px; }
+.ll-detail-ports .ll-ports { justify-content: flex-start; flex-wrap: wrap; }
 .ll-detail-note { display: flex; align-items: flex-start; gap: 6px; margin-block-start: 6px; color: var(--color-text-primary); }
 .ll-detail-note > svg { flex: 0 0 auto; margin-block-start: 1px; }
 .ll-detail-actions { display: flex; gap: 6px; margin-block-start: 8px; }
