@@ -31,3 +31,7 @@ export const presetStateNote = (t: Translate, state: PresetState): string | null
       return null;
   }
 };
+
+/** Every state spelled out, where no switch stands next to the dot. */
+export const presetStateLabel = (t: Translate, state: PresetState): string =>
+  presetStateNote(t, state) ?? t(state.state === 'running' ? 'presetStateRunning' : 'presetStateStopped');

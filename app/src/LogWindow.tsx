@@ -1,8 +1,6 @@
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Divider } from '@astryxdesign/core/Divider';
-import { Heading } from '@astryxdesign/core/Heading';
-import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Stack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
@@ -12,9 +10,11 @@ import type { LogEvent } from './host/LogEvent';
 import { useTranslate } from './i18n';
 import type { LogLines } from './protocol/LogLines';
 import type { ProtocolErrorCode } from './protocol/ProtocolErrorCode';
-import { PresetStateToken } from './PresetStateToken';
 import { logFailure, reasonFor } from './requestFailure';
+import { presetStateLabel, presetTone, StatusDot } from './StatusDot';
+import { TitleBar } from './TitleBar';
 import { useHost } from './useHosts';
+import './LogWindow.css';
 
 // Goal: a scroll this close to the end still counts as following the newest lines.
 const BOTTOM_TOLERANCE_PIXELS = 24;
@@ -30,6 +30,7 @@ type LogSegment = { id: number; isNewRun: boolean; lines: string[] };
 let lastUnfollow: Promise<void> = Promise.resolve();
 
 export const LogWindow = ({ hostId, presetName }: { hostId: string; presetName: string }) => {
+  const t = useTranslate();
   const view = useHost(hostId)?.view;
   const [attempt, setAttempt] = useState(0);
   const { segments, status } = useLogFollow({ hostId, presetName, attempt });
@@ -38,24 +39,23 @@ export const LogWindow = ({ hostId, presetName }: { hostId: string; presetName: 
   const retry = () => setAttempt((current) => current + 1);
 
   return (
-    <Layout
-      header={
-        <LayoutHeader hasDivider>
-          <Stack gap={2}>
-            <Stack direction="horizontal" gap={2} vAlign="center">
-              <Heading level={4}>{presetName}</Heading>
-              {preset && <PresetStateToken state={preset.state} />}
-            </Stack>
-            <FollowBanner status={status} onRetry={retry} />
-          </Stack>
-        </LayoutHeader>
-      }
-      content={
-        <LayoutContent ref={scrollRef} isScrollable padding={3}>
-          <LogBody segments={segments} status={status} />
-        </LayoutContent>
-      }
-    />
+    <div className="ll-window">
+      <TitleBar
+        title={presetName}
+        meta={
+          preset && (
+            <span className="ll-log-state" data-tone={presetTone(preset.state)}>
+              <StatusDot tone={presetTone(preset.state)} />
+              {presetStateLabel(t, preset.state)}
+            </span>
+          )
+        }
+      />
+      <FollowBanner status={status} onRetry={retry} />
+      <div ref={scrollRef} className="ll-log-body">
+        <LogBody segments={segments} status={status} />
+      </div>
+    </div>
   );
 };
 
@@ -123,8 +123,20 @@ const useStickToBottom = (segments: LogSegment[]) => {
 const FollowBanner = ({ status, onRetry }: { status: FollowStatus; onRetry: () => void }) => {
   const t = useTranslate();
   const retryButton = <Button variant="secondary" size="sm" label={t('retry')} onClick={onRetry} />;
-  if (status.kind === 'ended') return <Banner status="warning" title={t('logEnded')} description={status.detail} endContent={retryButton} />;
-  if (status.kind === 'failed') return <Banner status="error" title={t('logFollowFailed', { reason: reasonFor(t, status.code) })} endContent={retryButton} />;
+  if (status.kind === 'ended') {
+    return (
+      <div className="ll-log-banner">
+        <Banner status="warning" title={t('logEnded')} description={status.detail} endContent={retryButton} />
+      </div>
+    );
+  }
+  if (status.kind === 'failed') {
+    return (
+      <div className="ll-log-banner">
+        <Banner status="error" title={t('logFollowFailed', { reason: reasonFor(t, status.code) })} endContent={retryButton} />
+      </div>
+    );
+  }
   return null;
 };
 

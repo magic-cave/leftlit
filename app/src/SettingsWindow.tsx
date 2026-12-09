@@ -1,76 +1,85 @@
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
-import { Divider } from '@astryxdesign/core/Divider';
-import { Heading } from '@astryxdesign/core/Heading';
-import { Item } from '@astryxdesign/core/Item';
-import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
-import { List } from '@astryxdesign/core/List';
-import { Spinner } from '@astryxdesign/core/Spinner';
-import { Stack } from '@astryxdesign/core/Stack';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Switch } from '@astryxdesign/core/Switch';
-import { Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
+import { Plus } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { deletePreset, fetchLoginItemEnabled, reinstallAgent, removeRemoteHost, setLoginItemEnabled } from './agent';
+import { deletePreset, fetchLoginItemEnabled, refreshHost, reinstallAgent, removeRemoteHost, setLoginItemEnabled } from './agent';
 import { shortenPath } from './format';
 import type { HostEntry } from './host/HostEntry';
 import type { HostView } from './host/HostView';
 import { hostChangeReasonMessage, readHostChangeFailure } from './hostChangeFailure';
 import { HostFormDialog } from './HostFormDialog';
-import { hostName } from './hostScope';
-import { HostStatus, LingerBanner } from './HostStatus';
-import { useTranslate } from './i18n';
+import { hostName, lastSeenText } from './hostScope';
+import { useLocale, useTranslate, type Locale, type Translate } from './i18n';
 import { PresetFormDialog } from './PresetFormDialog';
 import type { PresetDefinition } from './protocol/PresetDefinition';
-import type { Snapshot } from './protocol/Snapshot';
 import { describeFailure } from './requestFailure';
+import { TitleBar } from './TitleBar';
 import { useHosts } from './useHosts';
+import './SettingsWindow.css';
 
 type LoginItemState = { status: 'loading' } | { status: 'ready'; isEnabled: boolean } | { status: 'failed' };
 /** `original` is the Preset being edited; `null` adds a new one. */
 type PresetFormTarget = { original: PresetDefinition | null };
 
-/** Sections stack in one scrolling page. */
+/** Sections stack in one scrolling page, each a titled box of equal rows. */
 export const SettingsWindow = () => {
   const t = useTranslate();
   const hosts = useHosts();
   return (
-    <Layout
-      header={
-        <LayoutHeader hasDivider>
-          <Heading level={4}>{t('settings')}</Heading>
-        </LayoutHeader>
-      }
-      content={
-        <LayoutContent isScrollable padding={4}>
-          <Stack gap={4}>
-            <HostSettings hosts={hosts} />
-            <Divider />
-            {hosts.map((host) => (
-              <PresetSettings key={host.id} host={host} title={hosts.length > 1 ? t('presetsOnHost', { host: hostName(t, host) }) : t('presets')} />
-            ))}
-            <Divider />
-            <GeneralSettings />
-          </Stack>
-        </LayoutContent>
-      }
-    />
+    <div className="ll-window">
+      <TitleBar title={t('settings')} />
+      <div className="ll-settings">
+        <div className="ll-settings-inner">
+          <HostSettings hosts={hosts} />
+          {hosts.map((host) => (
+            <PresetSettings key={host.id} host={host} title={hosts.length > 1 ? t('presetsOnHost', { host: hostName(t, host) }) : t('presets')} />
+          ))}
+          <GeneralSettings />
+        </div>
+      </div>
+    </div>
   );
 };
 
-const SettingsSectionHeader = ({ title, description, endContent }: { title: string; description?: string; endContent?: ReactNode }) => (
-  <Stack direction="horizontal" gap={2} vAlign="center" hAlign="between">
-    <Stack gap={0.5}>
-      <Heading level={5}>{title}</Heading>
-      {description && (
-        <Text type="supporting" color="secondary">
-          {description}
-        </Text>
-      )}
-    </Stack>
-    {endContent}
-  </Stack>
+const SettingsGroup = ({ title, description, action, children }: { title: string; description?: string; action?: ReactNode; children: ReactNode }) => (
+  <section className="ll-settings-group">
+    <div className="ll-group-head">
+      <div>
+        <h2 className="ll-group-title">{title}</h2>
+        {description && <p className="ll-group-description">{description}</p>}
+      </div>
+      <span className="ll-spacer" />
+      {action}
+    </div>
+    <div className="ll-card">{children}</div>
+  </section>
+);
+
+const AddButton = ({ label, isDisabled = false, onClick }: { label: string; isDisabled?: boolean; onClick: () => void }) => (
+  <Button variant="secondary" size="sm" icon={<Icon icon={Plus} />} label={label} isDisabled={isDisabled} onClick={onClick} />
+);
+
+const SettingRow = ({ title, detail, children }: { title: ReactNode; detail?: ReactNode; children?: ReactNode }) => (
+  <div className="ll-setting-row">
+    <div className="ll-setting-main">
+      <div className="ll-setting-name">{title}</div>
+      {detail && <div className="ll-setting-detail">{detail}</div>}
+    </div>
+    {children}
+  </div>
+);
+
+/** A quiet line inside a box that explains the row above it or stands in for missing rows. */
+const SettingNote = ({ isWarning = false, children }: { isWarning?: boolean; children: ReactNode }) => (
+  <div className="ll-setting-note">
+    {isWarning && <Icon icon="warning" size="xsm" color="warning" />}
+    {children}
+  </div>
 );
 
 const HostSettings = ({ hosts }: { hosts: HostEntry[] }) => {
@@ -78,27 +87,37 @@ const HostSettings = ({ hosts }: { hosts: HostEntry[] }) => {
   const [isAdding, setIsAdding] = useState(false);
   const [removing, setRemoving] = useState<HostEntry | null>(null);
   return (
-    <Stack gap={2}>
-      <SettingsSectionHeader
-        title={t('hosts')}
-        description={t('hostsDescription')}
-        endContent={<Button variant="secondary" size="sm" label={t('hostAdd')} onClick={() => setIsAdding(true)} />}
-      />
-      <List density="compact" hasDividers>
-        {hosts.map((host) => (
-          <HostRow key={host.id} host={host} onRemove={setRemoving} />
-        ))}
-      </List>
+    <SettingsGroup title={t('hosts')} description={t('hostsDescription')} action={<AddButton label={t('hostAdd')} onClick={() => setIsAdding(true)} />}>
+      {hosts.map((host) => (
+        <HostRow key={host.id} host={host} onRemove={setRemoving} />
+      ))}
       {isAdding && <HostFormDialog onClose={() => setIsAdding(false)} />}
       {removing && <HostRemoveDialog host={removing} onClose={() => setRemoving(null)} />}
-    </Stack>
+    </SettingsGroup>
   );
+};
+
+const hostStatusLine = (t: Translate, locale: Locale, host: HostEntry): string => {
+  const { view } = host;
+  switch (view.status) {
+    case 'connecting':
+      return t('agentConnecting');
+    case 'installing':
+      return t('hostInstalling');
+    case 'connected':
+      return t('agentDetail', { version: view.hello.agent_version, os: view.hello.os, arch: view.hello.arch });
+    case 'unreachable':
+      return host.remote ? `${lastSeenText(t, locale, host)} — ${view.detail}` : t('agentUnreachableDetail', { detail: view.detail });
+  }
 };
 
 const HostRow = ({ host, onRemove }: { host: HostEntry; onRemove: (host: HostEntry) => void }) => {
   const t = useTranslate();
+  const locale = useLocale();
   const showToast = useToast();
   const name = hostName(t, host);
+  const status = hostStatusLine(t, locale, host);
+
   const reinstall = async () => {
     try {
       await reinstallAgent(host.id);
@@ -108,33 +127,62 @@ const HostRow = ({ host, onRemove }: { host: HostEntry; onRemove: (host: HostEnt
       showToast({ type: 'error', body: t('hostChangeFailed', { reason }), uniqueID: `host-reinstall-${host.id}` });
     }
   };
+
+  const copyLingerCommand = (command: string) => {
+    // The clipboard API is missing outside a secure context (the review server on a LAN address), so its absence fails the same way.
+    Promise.resolve()
+      .then(() => navigator.clipboard.writeText(command))
+      .catch((error: unknown) => console.error(t('copyFailed'), error));
+  };
+
   return (
-    <Item
-      label={
-        <Stack direction="horizontal" gap={1} vAlign="center">
-          <Text weight="semibold">{name}</Text>
-          {host.remote && host.remote.alias !== name && (
-            <Text type="code" color="secondary">
-              {host.remote.alias}
-            </Text>
-          )}
-        </Stack>
-      }
-      description={
-        <Stack gap={1}>
-          <HostStatus host={host} />
-          {host.linger_command && <LingerBanner hostName={name} command={host.linger_command} />}
-        </Stack>
-      }
-      endContent={
-        host.remote && (
-          <Stack direction="horizontal" gap={1} vAlign="center">
-            <Button variant="ghost" size="sm" label={t('hostReinstall')} isDisabled={host.view.status === 'installing'} clickAction={reinstall} />
-            <Button variant="ghost" size="sm" label={t('hostRemove')} onClick={() => onRemove(host)} />
-          </Stack>
-        )
-      }
-    />
+    <>
+      <SettingRow
+        title={
+          <>
+            {name}
+            {host.remote && host.remote.alias !== name && <span className="ll-mono ll-setting-alias">{host.remote.alias}</span>}
+          </>
+        }
+        detail={<span title={status}>{status}</span>}
+      >
+        {host.view.status === 'unreachable' && (
+          <Button
+            variant="secondary"
+            size="sm"
+            label={t('retry')}
+            onClick={() => void refreshHost(host.id).catch((error: unknown) => console.error('Refreshing the Host failed:', error))}
+          />
+        )}
+        {host.remote && (
+          <MoreMenu
+            size="sm"
+            label={t('rowActions', { name })}
+            alignment="end"
+            items={[
+              { id: 'reinstall', label: t('hostReinstall'), isDisabled: host.view.status === 'installing', onClick: () => void reinstall() },
+              { type: 'divider' },
+              { id: 'remove', label: t('hostRemove'), variant: 'destructive', onClick: () => onRemove(host) },
+            ]}
+          />
+        )}
+      </SettingRow>
+      {host.linger_command && (
+        <SettingNote isWarning>
+          <span className="ll-setting-note-text">
+            {t('lingerNote', { name })} <code className="ll-mono">{host.linger_command}</code>
+          </span>
+          <IconButton
+            variant="ghost"
+            size="sm"
+            icon={<Icon icon="copy" />}
+            label={t('copy')}
+            tooltip={t('copy')}
+            onClick={() => copyLingerCommand(host.linger_command ?? '')}
+          />
+        </SettingNote>
+      )}
+    </>
   );
 };
 
@@ -187,20 +235,11 @@ const PresetSettings = ({ host, title }: { host: HostEntry; title: string }) => 
   const definitions = view.status === 'connected' ? view.snapshot.presets.filter((preset) => preset.is_defined).map((preset) => preset.definition) : [];
 
   return (
-    <Stack gap={2}>
-      <SettingsSectionHeader
-        title={title}
-        description={t('presetsDescription')}
-        endContent={
-          <Button
-            variant="secondary"
-            size="sm"
-            label={t('presetAdd')}
-            isDisabled={view.status !== 'connected'}
-            onClick={() => setFormTarget({ original: null })}
-          />
-        }
-      />
+    <SettingsGroup
+      title={title}
+      description={t('presetsDescription')}
+      action={<AddButton label={t('presetAdd')} isDisabled={view.status !== 'connected'} onClick={() => setFormTarget({ original: null })} />}
+    >
       <PresetSettingsBody
         view={view}
         definitions={definitions}
@@ -216,7 +255,7 @@ const PresetSettings = ({ host, title }: { host: HostEntry; title: string }) => 
         />
       )}
       {deletingName !== null && <PresetDeleteDialog hostId={host.id} name={deletingName} onClose={() => setDeletingName(null)} />}
-    </Stack>
+    </SettingsGroup>
   );
 };
 
@@ -232,67 +271,63 @@ const PresetSettingsBody = ({
   onDelete: (name: string) => void;
 }) => {
   const t = useTranslate();
-  if (view.status === 'connecting') return <Spinner size="sm" label={t('agentConnecting')} />;
-  if (view.status === 'installing') return <Spinner size="sm" label={t('hostInstalling')} />;
-  if (view.status === 'unreachable') {
-    return (
-      <Text type="supporting" color="secondary">
-        {t('agentUnreachableDetail', { detail: view.detail })}
-      </Text>
-    );
-  }
-  return (
-    <Stack gap={2}>
-      {view.snapshot.preset_config_error && <Banner status="warning" title={t('presetConfigError', { detail: view.snapshot.preset_config_error })} />}
-      {definitions.length === 0 ? (
-        <Text type="supporting" color="secondary">
-          {t('presetsEmpty')}
-        </Text>
-      ) : (
-        <List density="compact" hasDividers>
+  switch (view.status) {
+    case 'connecting':
+      return <SettingNote>{t('agentConnecting')}</SettingNote>;
+    case 'installing':
+      return <SettingNote>{t('hostInstalling')}</SettingNote>;
+    case 'unreachable':
+      return <SettingNote>{t('agentUnreachableDetail', { detail: view.detail })}</SettingNote>;
+    case 'connected':
+      return (
+        <>
+          {view.snapshot.preset_config_error && (
+            <SettingNote isWarning>
+              <span className="ll-setting-note-text">{t('presetConfigError', { detail: view.snapshot.preset_config_error })}</span>
+            </SettingNote>
+          )}
+          {definitions.length === 0 && <SettingNote>{t('presetsEmpty')}</SettingNote>}
           {definitions.map((definition) => (
-            <PresetDefinitionRow key={definition.name} definition={definition} snapshot={view.snapshot} onEdit={onEdit} onDelete={onDelete} />
+            <PresetDefinitionRow key={definition.name} definition={definition} home={view.snapshot.home} onEdit={onEdit} onDelete={onDelete} />
           ))}
-        </List>
-      )}
-    </Stack>
-  );
+        </>
+      );
+  }
 };
 
 const PresetDefinitionRow = ({
   definition,
-  snapshot,
+  home,
   onEdit,
   onDelete,
 }: {
   definition: PresetDefinition;
-  snapshot: Snapshot;
+  home: string;
   onEdit: (definition: PresetDefinition) => void;
   onDelete: (name: string) => void;
 }) => {
   const t = useTranslate();
-  const cwd = shortenPath(definition.cwd, snapshot.home);
-  const ports = definition.ports.map((port) => `:${port}`).join(' ');
+  const placeAndPorts = [shortenPath(definition.cwd, home), ...definition.ports.map((port) => `:${port}`)].join(' · ');
   return (
-    <Item
-      label={<Text weight="semibold">{definition.name}</Text>}
-      description={
-        <Stack gap={0.5}>
-          <Text type="code" color="secondary" maxLines={1} hasTruncateTooltip>
-            {definition.command}
-          </Text>
-          <Text type="supporting" color="secondary" maxLines={1} hasTruncateTooltip>
-            {ports ? t('presetSummary', { cwd, ports }) : cwd}
-          </Text>
-        </Stack>
+    <SettingRow
+      title={definition.name}
+      detail={
+        <span title={`${definition.command} · ${placeAndPorts}`}>
+          <span className="ll-mono">{definition.command}</span> · {placeAndPorts}
+        </span>
       }
-      endContent={
-        <Stack direction="horizontal" gap={1} vAlign="center">
-          <Button variant="ghost" size="sm" label={t('presetEdit')} onClick={() => onEdit(definition)} />
-          <Button variant="ghost" size="sm" label={t('presetDelete')} onClick={() => onDelete(definition.name)} />
-        </Stack>
-      }
-    />
+    >
+      <MoreMenu
+        size="sm"
+        label={t('rowActions', { name: definition.name })}
+        alignment="end"
+        items={[
+          { id: 'edit', label: t('presetEdit'), onClick: () => onEdit(definition) },
+          { type: 'divider' },
+          { id: 'delete', label: t('presetDelete'), variant: 'destructive', onClick: () => onDelete(definition.name) },
+        ]}
+      />
+    </SettingRow>
   );
 };
 
@@ -363,19 +398,21 @@ const GeneralSettings = () => {
   };
 
   return (
-    <Stack gap={2}>
-      <SettingsSectionHeader title={t('settingsGeneral')} />
-      <Switch
-        label={t('loginItem')}
-        description={t('loginItemDescription')}
-        value={loginItem.status === 'ready' && loginItem.isEnabled}
-        isLoading={loginItem.status === 'loading'}
-        isDisabled={loginItem.status !== 'ready'}
-        status={loginItem.status === 'failed' ? { type: 'error', message: t('loginItemReadFailed') } : undefined}
-        labelPosition="start"
-        labelSpacing="spread"
-        changeAction={changeLoginItem}
-      />
-    </Stack>
+    <SettingsGroup title={t('settingsGeneral')}>
+      <SettingRow
+        title={t('loginItem')}
+        detail={loginItem.status === 'failed' ? <span className="ll-setting-error">{t('loginItemReadFailed')}</span> : t('loginItemDescription')}
+      >
+        <Switch
+          size="sm"
+          label={t('loginItem')}
+          isLabelHidden
+          value={loginItem.status === 'ready' && loginItem.isEnabled}
+          isLoading={loginItem.status === 'loading'}
+          isDisabled={loginItem.status !== 'ready'}
+          changeAction={changeLoginItem}
+        />
+      </SettingRow>
+    </SettingsGroup>
   );
 };

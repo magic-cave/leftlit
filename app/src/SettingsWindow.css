@@ -1,0 +1,22 @@
+/* The settings window's hand-made parts: titled sections, each one bordered box of equal rows. */
+
+.ll-settings { flex: 1 1 auto; min-block-size: 0; overflow-y: auto; padding: 8px 24px 24px; }
+.ll-settings-inner { max-inline-size: 640px; margin-inline: auto; }
+.ll-group-head { display: flex; align-items: flex-end; gap: 12px; padding: 20px 0 8px; }
+.ll-group-title { margin: 0; font-size: 13px; font-weight: 600; }
+.ll-group-description { margin: 2px 0 0; font-size: 11px; color: var(--color-text-secondary); }
+.ll-card { border: 1px solid var(--color-border); border-radius: var(--radius-container); overflow: hidden; }
+
+.ll-setting-row { display: flex; align-items: center; gap: 10px; min-block-size: 44px; box-sizing: border-box; padding: 6px 8px 6px 14px; }
+.ll-card > * + * { border-block-start: 1px solid var(--color-border); }
+.ll-setting-row > :not(.ll-setting-main) { flex: 0 0 auto; }
+.ll-setting-main { flex: 1 1 auto; min-inline-size: 0; }
+.ll-setting-name { font-weight: 600; }
+.ll-setting-alias { margin-inline-start: 6px; font-size: 12px; font-weight: 400; color: var(--color-text-secondary); }
+.ll-setting-detail { font-size: 11px; color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ll-setting-detail .ll-mono { font-size: 12px; }
+.ll-setting-error { color: var(--color-text-error); }
+
+.ll-setting-note { display: flex; align-items: center; gap: 8px; min-block-size: 36px; box-sizing: border-box; padding: 6px 8px 6px 14px; background: var(--color-background-muted); font-size: 11px; color: var(--color-text-secondary); }
+.ll-setting-note-text { flex: 1 1 auto; min-inline-size: 0; }
+.ll-setting-note code { font-size: 11px; color: var(--color-text-primary); }
