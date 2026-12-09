@@ -23,8 +23,12 @@ A server the user defined in advance on a **Host** (command, working folder, exp
 _Avoid_: profile, template, script
 
 **Leftover**:
-A **Listener** the user started that belongs to no running **Preset**, such as a Vite server pushed to port 5174 and forgotten.
+A **Listener** the user started that belongs to no running **Preset** and is not a **Coding agent**, such as a Vite server pushed to port 5174 and forgotten.
 _Avoid_: stray, zombie, orphan
+
+**Coding agent**:
+A program the user gives work to, such as Claude Code or Codex, that opens a port of its own while it runs. It is never a **Leftover**; the servers it starts for the user are.
+_Avoid_: agent session, AI session
 
 **Duplicate group**:
 Two or more **Leftovers** on the same **Host** with the same working folder, usually one project started several times.
