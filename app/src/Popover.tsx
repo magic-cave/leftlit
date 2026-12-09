@@ -3,7 +3,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Maximize2, Settings } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { openSettingsWindow, openTableWindow, quitApp } from './agent';
 import { HostPanel } from './HostPanel';
 import { hostName } from './hostScope';
@@ -17,6 +17,24 @@ import './Popover.css';
 
 const KEEP_NEWEST_EVERYWHERE: SweepSelection = { kind: 'keep_newest', cwd: null };
 
+/**
+ * When the panel becomes key, WebKit focuses the first focusable element as if it were reached by Tab,
+ * which drew a focus ring on the summary button every time the popover opened. Keyboard users still
+ * start from the top with Tab.
+ */
+const useClearFocusOnShow = () => {
+  useEffect(() => {
+    const clearFocus = () => {
+      // Intentionally deferred: WebKit moves the focus in after the window's focus event.
+      window.setTimeout(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      }, 0);
+    };
+    window.addEventListener('focus', clearFocus);
+    return () => window.removeEventListener('focus', clearFocus);
+  }, []);
+};
+
 /** The summary, then one Host at a time behind tabs, then the way to the other windows. */
 export const Popover = () => {
   const t = useTranslate();
@@ -24,6 +42,7 @@ export const Popover = () => {
   const idPrefix = useId();
   const [isShowingAll, setIsShowingAll] = useState(false);
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
+  useClearFocusOnShow();
   // Lives above the Host panels so a running Sweep keeps its sheet when the list or the tab changes.
   const { begin: beginSweep, dialog: sweepDialog } = useSweep();
   // A Host that left the list hands the selection back to the first Host (this Mac).
