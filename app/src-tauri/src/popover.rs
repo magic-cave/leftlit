@@ -8,8 +8,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::hosts::Hosts;
+use crate::placement::{self, Frame, Screen};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition, Rect, WebviewWindow};
+use tauri::{AppHandle, LogicalPosition, Manager, Monitor, Rect, WebviewWindow};
 use tauri_nspanel::{
     CollectionBehavior, ManagerExt, PanelLevel, StyleMask, WebviewWindowExt, tauri_panel,
 };
@@ -145,24 +146,44 @@ fn hide(app: &AppHandle) {
 
 fn place_under_icon(app: &AppHandle, icon: Rect) -> tauri::Result<()> {
     let window = popover_window(app)?;
-    let scale = window.scale_factor()?;
-    let icon_position = icon.position.to_physical::<f64>(scale);
-    let icon_size = icon.size.to_physical::<f64>(scale);
-    let width = f64::from(window.outer_size()?.width);
-
-    let centered_x = icon_position.x + icon_size.width / 2.0 - width / 2.0;
-    let y = icon_position.y + icon_size.height;
-    let x = match app.monitor_from_point(icon_position.x, icon_position.y)? {
-        Some(monitor) => {
-            let margin = SCREEN_MARGIN * monitor.scale_factor();
-            let left = f64::from(monitor.position().x) + margin;
-            let right =
-                f64::from(monitor.position().x) + f64::from(monitor.size().width) - width - margin;
-            centered_x.clamp(left, right.max(left))
-        }
-        None => centered_x,
+    let width = window
+        .outer_size()?
+        .to_logical::<f64>(window.scale_factor()?)
+        .width;
+    let icon_pixels = icon.position.to_physical::<f64>(1.0);
+    let screens: Vec<Screen> = app.available_monitors()?.iter().map(to_screen).collect();
+    let screen = placement::find_icon_screen((icon_pixels.x, icon_pixels.y), &screens);
+    let scale = match screen {
+        Some(screen) => screen.scale,
+        None => window.scale_factor()?,
     };
-    window.set_position(PhysicalPosition::new(x, y))
+    let icon_position = icon.position.to_logical::<f64>(scale);
+    let icon_size = icon.size.to_logical::<f64>(scale);
+    let icon_frame = Frame {
+        x: icon_position.x,
+        y: icon_position.y,
+        width: icon_size.width,
+        height: icon_size.height,
+    };
+    let (x, y) = placement::popover_origin(
+        icon_frame,
+        width,
+        screen.map(|screen| screen.frame_in_points()),
+        SCREEN_MARGIN,
+    );
+    window.set_position(LogicalPosition::new(x, y))
+}
+
+fn to_screen(monitor: &Monitor) -> Screen {
+    Screen {
+        frame: Frame {
+            x: f64::from(monitor.position().x),
+            y: f64::from(monitor.position().y),
+            width: f64::from(monitor.size().width),
+            height: f64::from(monitor.size().height),
+        },
+        scale: monitor.scale_factor(),
+    }
 }
 
 /// Shows how many servers are running next to the menu bar icon; nothing when none or unknown.
