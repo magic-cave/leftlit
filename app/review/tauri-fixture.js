@@ -3,6 +3,8 @@
 //
 // The window comes from the URL: `/` popover, `/?window=table`, `/?window=settings`,
 // `/?window=log&host=n97&preset=web-console`. `&locale=en` switches the language (default ko).
+// Review cases: `&hosts=1` keeps only this Mac; `&conflict=<preset>` makes starting that Preset
+// answer with a port conflict until it is started anyway.
 (() => {
   const MEGABYTE = 1024 * 1024;
   const SAMPLED_AT_MS = Date.now();
@@ -15,6 +17,9 @@
   const query = new URLSearchParams(window.location.search);
   const windowLabel = query.get('window') ?? 'popover';
   const locale = query.get('locale') === 'en' ? 'en-US' : 'ko-KR';
+  const hostLimit = Number(query.get('hosts')) || Infinity;
+  const conflictPreset = query.get('conflict');
+  const KEPT_QUERY_KEYS = ['locale', 'hosts', 'conflict'];
 
   const server = ({ pid, ports, megabytes, cpu, ageSeconds, cwd, commandLine, name, role = 'leftover', preset = null, isStoppable = true }) => ({
     pid,
@@ -102,7 +107,7 @@
     duplicateGroups: [],
   });
 
-  const hosts = [
+  const allHosts = [
     {
       id: LOCAL_HOST_ID,
       remote: null,
@@ -125,6 +130,18 @@
       linger_command: null,
     },
   ];
+  const hosts = allHosts.slice(0, hostLimit);
+
+  const conflictingProcess = { port: 0, pid: 70412, name: 'node' };
+  const startPreset = ({ hostId, name, isPortConflictAccepted }) => {
+    const expectedPorts = findSnapshot(hostId)?.presets.find((each) => each.definition.name === name)?.definition.ports ?? [];
+    const isConflicting = name === conflictPreset && !isPortConflictAccepted;
+    return {
+      name,
+      is_started: !isConflicting,
+      port_conflicts: isConflicting ? expectedPorts.map((port) => ({ ...conflictingProcess, port })) : [],
+    };
+  };
 
   const LOG_LINES = [
     '> web-console@0.4.2 dev',
@@ -173,7 +190,9 @@
 
   const openWindow = (search) => {
     const next = new URLSearchParams(search);
-    if (query.get('locale')) next.set('locale', query.get('locale'));
+    for (const key of KEPT_QUERY_KEYS) {
+      if (query.get(key)) next.set(key, query.get(key));
+    }
     const text = next.toString();
     window.location.assign(text ? `/?${text}` : '/');
   };
@@ -186,8 +205,8 @@
     plan_sweep: planSweep,
     sweep: ({ targets }) => ({ stopped: targets.map(({ pid }) => ({ pid, outcome: 'terminated' })), failed: [] }),
     stop_server: ({ pid }) => ({ pid, outcome: 'terminated' }),
-    start_preset: ({ name }) => ({ name, is_started: true, port_conflicts: [] }),
-    restart_preset: ({ name }) => ({ name, is_started: true, port_conflicts: [] }),
+    start_preset: startPreset,
+    restart_preset: startPreset,
     stop_preset: ({ name }) => ({ name, outcome: 'terminated' }),
     open_table_window: () => openWindow({ window: 'table' }),
     open_settings_window: () => openWindow({ window: 'settings' }),
@@ -213,12 +232,12 @@
   };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: (_event, eventId) => void eventHandlers.delete(eventId) };
 
-  /** Re-sends the Hosts to every window listener, for trying a changed view from the console. */
+  /** Re-sends the Hosts to every window listener, for trying a changed view from the console. A copy, as a real event delivers fresh objects. */
   window.leftlitFixture = {
     hosts,
     emitHosts: () => {
       for (const [handler, event] of eventHandlers) {
-        if (event === HOSTS_VIEW_EVENT) callbacks.get(handler)?.({ event, id: handler, payload: hosts });
+        if (event === HOSTS_VIEW_EVENT) callbacks.get(handler)?.({ event, id: handler, payload: structuredClone(hosts) });
       }
     },
   };

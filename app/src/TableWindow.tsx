@@ -20,7 +20,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token } from '@astryxdesign/core/Token';
 import { useMemo, useState } from 'react';
 import { backToPopover } from './agent';
-import { formatBytes, formatUptime, serverTitle, shortenPath } from './format';
+import { formatBytes, formatUptime, serverTitle, shortenPath, uptimeSeconds } from './format';
 import type { HostEntry } from './host/HostEntry';
 import { hostName, lastSeenText } from './hostScope';
 import { useLocale, useTranslate, type Translate } from './i18n';
@@ -60,7 +60,6 @@ interface Row extends Record<string, unknown> {
   uptime: number;
 }
 
-const MILLISECONDS_PER_SECOND = 1000;
 const SIDEBAR_WIDTH = 240;
 
 type ConnectedHost = { host: HostEntry; name: string; snapshot: Extract<HostEntry['view'], { status: 'connected' }>['snapshot'] };
@@ -86,7 +85,7 @@ const toRows = ({ host, name, snapshot }: ConnectedHost): Row[] => {
     memory: server.memory_bytes,
     port: server.ports[0] ?? 0,
     cpu: server.cpu_percent,
-    uptime: Math.max(0, snapshot.sampled_at_ms / MILLISECONDS_PER_SECOND - server.started_at),
+    uptime: uptimeSeconds(server, snapshot.sampled_at_ms),
   }));
 };
 

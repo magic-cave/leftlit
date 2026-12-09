@@ -1,6 +1,7 @@
 import type { Locale, Translate } from './i18n';
 import type { Server } from './protocol/Server';
 
+const MILLISECONDS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
 const SECONDS_PER_DAY = 86400;
@@ -26,6 +27,10 @@ export const formatUptime = (t: Translate, seconds: number): string => {
   if (minutes > 0) return t('uptimeMinutes', { minutes });
   return t('uptimeUnderMinute');
 };
+
+/** How long the server has run when the snapshot was sampled. */
+export const uptimeSeconds = (server: Server, sampledAtMs: number): number =>
+  Math.max(0, sampledAtMs / MILLISECONDS_PER_SECOND - server.started_at);
 
 /** The time alone when it was today, the date and time otherwise. */
 export const formatLastSeen = (locale: Locale, epochMs: number): string => {

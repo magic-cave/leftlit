@@ -1,0 +1,24 @@
+/* Style values the hand-made parts of every window share. Colours come from the Astryx theme only. */
+
+.ll-num { font-variant-numeric: tabular-nums; }
+.ll-mono { font-family: var(--font-family-code); }
+.ll-spacer { flex: 1 1 auto; }
+.ll-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
+
+/* The mark that says what a server is, in the same colours as the memory summary bar. */
+.ll-dot { flex: 0 0 auto; box-sizing: border-box; display: inline-block; inline-size: 7px; block-size: 7px; border-radius: var(--radius-full); background: var(--color-text-disabled); }
+.ll-dot[data-tone='on'] { background: var(--color-success); }
+.ll-dot[data-tone='starting'] { background: var(--color-info); }
+.ll-dot[data-tone='failed'] { background: var(--color-error); }
+.ll-dot[data-tone='off'] { background: none; border: 1.5px solid var(--color-text-disabled); }
+.ll-dot[data-tone='leftover'] { background: var(--color-accent); }
+.ll-dot[data-tone='duplicate'] { background: var(--color-warning); }
+
+/* A short state or count written next to a name. */
+.ll-tag { flex: 0 0 auto; font-size: 11px; font-weight: 400; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+.ll-tag[data-tone='failed'] { color: var(--color-text-error); }
+
+/* A small bordered button for actions inside a dense row, where Astryx's smallest button does not fit. */
+.ll-btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; block-size: 22px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: var(--radius-inner); font-size: 11px; font-weight: 500; color: var(--color-text-primary); white-space: nowrap; }
+.ll-btn:hover { background: var(--color-overlay-hover); }
+.ll-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }

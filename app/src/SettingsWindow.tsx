@@ -19,7 +19,7 @@ import type { HostView } from './host/HostView';
 import { hostChangeReasonMessage, readHostChangeFailure } from './hostChangeFailure';
 import { HostFormDialog } from './HostFormDialog';
 import { hostName } from './hostScope';
-import { HostStatus, LingerBanner } from './HostSection';
+import { HostStatus, LingerBanner } from './HostStatus';
 import { useTranslate } from './i18n';
 import { PresetFormDialog } from './PresetFormDialog';
 import type { PresetDefinition } from './protocol/PresetDefinition';

@@ -22,5 +22,10 @@ stage-agent profile="debug":
 dev:
     cd app && pnpm tauri dev
 
+# Serve the four windows in a plain browser with fixed Host data (see app/review/tauri-fixture.js).
+# Set REVIEW_HOST to bind another address, such as a tailnet IP.
+review:
+    cd app && pnpm review
+
 bundle-debug:
     cd app && pnpm tauri build --debug --bundles app

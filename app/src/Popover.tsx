@@ -1,67 +1,97 @@
 import { Button } from '@astryxdesign/core/Button';
-import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
-import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from '@astryxdesign/core/Layout';
-import { Stack } from '@astryxdesign/core/Stack';
-import { useState } from 'react';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
+import { Maximize2, Settings } from 'lucide-react';
+import { useId, useState } from 'react';
 import { openSettingsWindow, openTableWindow, quitApp } from './agent';
-import { HostSection } from './HostSection';
+import { HostPanel } from './HostPanel';
+import { hostName } from './hostScope';
+import { HostTabs } from './HostTabs';
 import { useTranslate } from './i18n';
-import { MemorySummaryBar } from './MemorySummaryBar';
-import type { MemorySummary } from './protocol/MemorySummary';
+import { connectedSnapshot, PopoverSummary } from './PopoverSummary';
+import type { SweepSelection } from './protocol/SweepSelection';
+import { useSweep } from './SweepDialog';
 import { useHosts } from './useHosts';
+import './Popover.css';
 
-const EMPTY_SUMMARY: MemorySummary = { server_count: 0, preset_bytes: 0, leftover_bytes: 0, duplicate_bytes: 0 };
+const KEEP_NEWEST_EVERYWHERE: SweepSelection = { kind: 'keep_newest', cwd: null };
 
-const addSummaries = (total: MemorySummary, each: MemorySummary): MemorySummary => ({
-  server_count: total.server_count + each.server_count,
-  preset_bytes: total.preset_bytes + each.preset_bytes,
-  leftover_bytes: total.leftover_bytes + each.leftover_bytes,
-  duplicate_bytes: total.duplicate_bytes + each.duplicate_bytes,
-});
-
+/** The summary, then one Host at a time behind tabs, then the way to the other windows. */
 export const Popover = () => {
   const t = useTranslate();
   const hosts = useHosts();
+  const idPrefix = useId();
   const [isShowingAll, setIsShowingAll] = useState(false);
-  const summaries = hosts.flatMap((host) => (host.view.status === 'connected' ? [host.view.snapshot.summary] : []));
-  const summary = summaries.reduce(addSummaries, EMPTY_SUMMARY);
+  const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
+  // Lives above the Host panels so a running Sweep keeps its sheet when the list or the tab changes.
+  const { begin: beginSweep, dialog: sweepDialog } = useSweep();
+  // A Host that left the list hands the selection back to the first Host (this Mac).
+  const selectedHost = hosts.find((host) => host.id === selectedHostId) ?? hosts[0];
+  const hasTabs = hosts.length > 1;
+  const panelId = `${idPrefix}host-panel`;
+  const tabId = (hostId: string) => `${idPrefix}host-tab-${hostId}`;
+
+  const sweepEveryDuplicate = () =>
+    beginSweep(
+      hosts
+        .filter((host) => (connectedSnapshot(host)?.duplicate_groups.length ?? 0) > 0)
+        .map((host) => ({ hostId: host.id, hostName: hostName(t, host), selection: KEEP_NEWEST_EVERYWHERE })),
+    );
 
   return (
-    <Layout
-      header={
-        <LayoutHeader padding={0}>
-          <MemorySummaryBar summary={summary} hostCount={summaries.length} />
-        </LayoutHeader>
-      }
-      content={
-        <LayoutContent isScrollable padding={0}>
-          {hosts.map((host) => (
-            <HostSection key={host.id} host={host} isShowingAll={isShowingAll} />
-          ))}
-        </LayoutContent>
-      }
-      footer={
-        <LayoutFooter hasDivider>
-          <Stack direction="horizontal" vAlign="center" hAlign="between">
-            <CheckboxInput label={t('showAll')} value={isShowingAll} onChange={setIsShowingAll} />
-            <Stack direction="horizontal" gap={1}>
-              <Button
-                variant="ghost"
-                size="sm"
-                label={t('viewLarger')}
-                onClick={() => void openTableWindow().catch((error: unknown) => console.error('Opening the table window failed:', error))}
-              />
-              <Button
-                variant="ghost"
-                size="sm"
-                label={t('settings')}
-                onClick={() => void openSettingsWindow().catch((error: unknown) => console.error('Opening the settings window failed:', error))}
-              />
-              <Button variant="ghost" size="sm" label={t('quit')} onClick={() => void quitApp()} />
-            </Stack>
-          </Stack>
-        </LayoutFooter>
-      }
-    />
+    <div className="ll-popover">
+      {sweepDialog}
+      <PopoverSummary hosts={hosts} onSweepDuplicates={sweepEveryDuplicate} />
+      {hasTabs && selectedHost && (
+        <HostTabs hosts={hosts} selectedId={selectedHost.id} onSelect={setSelectedHostId} tabId={tabId} panelId={panelId} />
+      )}
+      <div className="ll-popover-scroll">
+        {selectedHost && (
+          <HostPanel
+            key={selectedHost.id}
+            id={panelId}
+            tabId={hasTabs ? tabId(selectedHost.id) : undefined}
+            host={selectedHost}
+            isShowingAll={isShowingAll}
+            onSweep={(selection) => beginSweep([{ hostId: selectedHost.id, hostName: hostName(t, selectedHost), selection }])}
+          />
+        )}
+      </div>
+      <footer className="ll-popover-footer">
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={<Icon icon={Maximize2} />}
+          label={t('viewLarger')}
+          onClick={() => void openTableWindow().catch((error: unknown) => console.error('Opening the table window failed:', error))}
+        />
+        <span className="ll-spacer" />
+        <IconButton
+          variant="ghost"
+          size="sm"
+          icon={<Icon icon={Settings} />}
+          label={t('settings')}
+          tooltip={t('settings')}
+          onClick={() => void openSettingsWindow().catch((error: unknown) => console.error('Opening the settings window failed:', error))}
+        />
+        <MoreMenu
+          size="sm"
+          label={t('moreActions')}
+          placement="above"
+          alignment="end"
+          items={[
+            {
+              id: 'show-all',
+              label: t('showAll'),
+              endContent: isShowingAll ? <Icon icon="check" size="sm" /> : undefined,
+              onClick: () => setIsShowingAll((current) => !current),
+            },
+            { type: 'divider' },
+            { id: 'quit', label: t('quit'), onClick: () => void quitApp() },
+          ]}
+        />
+      </footer>
+    </div>
   );
 };
