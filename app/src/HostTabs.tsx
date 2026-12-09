@@ -51,7 +51,7 @@ export const HostTabs = ({ hosts, selectedId, onSelect, tabId, panelId }: HostTa
             className="ll-host-tab"
             aria-selected={isSelected}
             aria-controls={isSelected ? panelId : undefined}
-            aria-label={serverCount === null ? t('hostTabUnavailable', { name }) : t('hostTabServers', { name, count: serverCount })}
+            aria-label={serverCount === null ? t('hostNotConnected', { name }) : t('hostServerCount', { name, count: serverCount })}
             tabIndex={isSelected ? 0 : -1}
             onClick={() => onSelect(host.id)}
           >

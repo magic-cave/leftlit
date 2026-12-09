@@ -1,0 +1,26 @@
+/* The table window's hand-made parts: the Host rail and the frame around the Astryx table. */
+
+.ll-table-body { flex: 1 1 auto; min-block-size: 0; display: flex; }
+.ll-table-message { margin: 0; padding: 16px; color: var(--color-text-secondary); }
+
+/* Host and Preset rail */
+.ll-rail { flex: 0 0 188px; box-sizing: border-box; overflow-y: auto; padding: 0 8px 10px; border-inline-end: 1px solid var(--color-border); }
+.ll-rail-label { margin: 0; padding: 14px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--color-text-secondary); }
+.ll-rail-preset { display: flex; align-items: center; gap: 6px; min-block-size: 28px; padding: 0 8px; font-size: 13px; }
+.ll-rail-item { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 6px; inline-size: 100%; min-block-size: 28px; padding: 0 8px; border-radius: var(--radius-element); font-size: 13px; cursor: pointer; }
+.ll-rail-item:hover { background: var(--color-overlay-hover); }
+.ll-rail-item[aria-current='true'] { background: var(--color-background-muted); font-weight: 600; }
+.ll-rail-item:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.ll-rail-preset .ll-truncate { flex: 0 1 auto; }
+
+/* Toolbar and table */
+.ll-table-pane { flex: 1 1 auto; min-inline-size: 0; display: flex; flex-direction: column; }
+.ll-toolbar { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 10px 16px; }
+.ll-table-scroll { flex: 1 1 auto; min-block-size: 0; overflow: auto; padding: 0 16px 12px; }
+.ll-cell-name { font-weight: 600; }
+.ll-cell-kind { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--color-text-secondary); }
+.ll-cell-quiet { color: var(--color-text-secondary); }
+.ll-cell-code { font-size: 12px; }
+/* Astryx's table sizes its text for reading, not scanning: small grey headers and 13px cells keep one row per server. */
+.ll-table-scroll .astryx-table-header-cell { font-size: 11px; font-weight: 500; }
+.ll-table-scroll .astryx-table-cell { block-size: 34px; font-size: 13px; }

@@ -1,11 +1,7 @@
 import { Button } from '@astryxdesign/core/Button';
-import { Heading } from '@astryxdesign/core/Heading';
-import { Item } from '@astryxdesign/core/Item';
-import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
-import { List } from '@astryxdesign/core/List';
-import { Section } from '@astryxdesign/core/Section';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { Stack } from '@astryxdesign/core/Stack';
 import {
   Table,
   pixel,
@@ -17,8 +13,8 @@ import {
 } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { Token } from '@astryxdesign/core/Token';
-import { useMemo, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { useState } from 'react';
 import { backToPopover } from './agent';
 import { formatBytes, formatUptime, serverTitle, shortenPath, uptimeSeconds } from './format';
 import type { HostEntry } from './host/HostEntry';
@@ -26,9 +22,11 @@ import { hostName, lastSeenText } from './hostScope';
 import { useLocale, useTranslate, type Translate } from './i18n';
 import type { MessageKey } from './i18n/en';
 import type { Server } from './protocol/Server';
-import { PresetStateToken } from './PresetStateToken';
+import { presetStateNote, presetTone, StatusDot, type DotTone } from './StatusDot';
 import { useSweep, type HostSweep } from './SweepDialog';
+import { TitleBar } from './TitleBar';
 import { useHosts } from './useHosts';
+import './TableWindow.css';
 
 const kinds = ['all', 'leftover', 'duplicate', 'preset', 'hidden'] as const;
 type Kind = (typeof kinds)[number];
@@ -41,7 +39,9 @@ const kindLabels: Record<Kind, MessageKey> = {
   preset: 'kindPreset',
   hidden: 'kindHidden',
 };
-const kindColors = { leftover: 'blue', duplicate: 'orange', preset: 'green', hidden: 'gray' } as const;
+const kindTones: Record<RowKind, DotTone> = { leftover: 'leftover', duplicate: 'duplicate', preset: 'on', hidden: 'hidden' };
+
+type RowFilter = { kind: Kind; query: string };
 
 type SortKey = 'memory' | 'port' | 'cpu' | 'uptime';
 type SortState = Array<{ sortKey: SortKey; direction: 'ascending' | 'descending' }>;
@@ -59,8 +59,6 @@ interface Row extends Record<string, unknown> {
   cpu: number;
   uptime: number;
 }
-
-const SIDEBAR_WIDTH = 240;
 
 type ConnectedHost = { host: HostEntry; name: string; snapshot: Extract<HostEntry['view'], { status: 'connected' }>['snapshot'] };
 
@@ -117,51 +115,64 @@ const sortRows = (rows: Row[], sort: SortState) => {
 
 export const TableWindow = () => {
   const t = useTranslate();
+  const locale = useLocale();
   const hosts = useHosts();
-  return (
-    <Layout
-      header={
-        <LayoutHeader hasDivider>
-          <Stack direction="horizontal" hAlign="between" vAlign="center">
-            <Heading level={4}>{t('tableTitle')}</Heading>
-            <Button
-              variant="secondary"
-              size="sm"
-              label={t('backToPopover')}
-              onClick={() => void backToPopover().catch((error: unknown) => console.error('Returning to the popover failed:', error))}
-            />
-          </Stack>
-        </LayoutHeader>
-      }
-      content={
-        <LayoutContent isScrollable padding={0}>
-          <TableBody hosts={hosts} t={t} />
-        </LayoutContent>
-      }
-    />
-  );
-};
-
-const TableBody = ({ hosts, t }: { hosts: HostEntry[]; t: Translate }) => {
   // `null` shows every Host; a Host that was removed meanwhile counts as `null` too.
-  const [chosenHostId, setSelectedHostId] = useState<string | null>(null);
+  const [chosenHostId, setChosenHostId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<RowFilter>({ kind: 'all', query: '' });
   const selectedHostId = hosts.some((host) => host.id === chosenHostId) ? chosenHostId : null;
   const connected = connectedHosts(t, hosts);
-  const [first] = hosts;
-  if (connected.length === 0 && first) {
-    if (first.view.status === 'unreachable') return <Text color="secondary">{t('agentUnreachableDetail', { detail: first.view.detail })}</Text>;
-    return <Text color="secondary">{t('agentConnecting')}</Text>;
-  }
-  const shown = connected.filter(({ host }) => selectedHostId === null || host.id === selectedHostId);
+  const shownHosts = connected.filter(({ host }) => selectedHostId === null || host.id === selectedHostId);
+  const allRows = shownHosts.flatMap(toRows);
+  const visibleRows = allRows.filter((row) => (filter.kind === 'all' || row.kind === filter.kind) && matchesSearch(row, filter.query));
+  const visibleBytes = visibleRows.reduce((total, row) => total + row.memory, 0);
+
   return (
-    <Stack direction="horizontal" vAlign="stretch">
-      <HostColumn hosts={hosts} connected={shown} selectedHostId={selectedHostId} onSelectHost={setSelectedHostId} />
-      <ServerTable connected={shown} isShowingHostColumn={hosts.length > 1} />
-    </Stack>
+    <div className="ll-window">
+      <TitleBar
+        leading={
+          <IconButton
+            variant="ghost"
+            size="sm"
+            icon={<Icon icon={ArrowLeft} />}
+            label={t('backToPopover')}
+            tooltip={t('backToPopover')}
+            onClick={() => void backToPopover().catch((error: unknown) => console.error('Returning to the popover failed:', error))}
+          />
+        }
+        title={t('tableTitle')}
+        meta={t('tableShownCount', { count: visibleRows.length, memory: formatBytes(locale, visibleBytes) })}
+      />
+      <div className="ll-table-body">
+        <HostRail hosts={hosts} connected={shownHosts} selectedHostId={selectedHostId} onSelectHost={setChosenHostId} />
+        {connected.length === 0 ? (
+          <NoHostMessage hosts={hosts} />
+        ) : (
+          <ServerTable
+            allRows={allRows}
+            visibleRows={visibleRows}
+            filter={filter}
+            onFilterChange={setFilter}
+            isShowingHostColumn={hosts.length > 1 && selectedHostId === null}
+          />
+        )}
+      </div>
+    </div>
   );
 };
 
-const HostColumn = ({
+const NoHostMessage = ({ hosts }: { hosts: HostEntry[] }) => {
+  const t = useTranslate();
+  const [first] = hosts;
+  if (!first) return null;
+  return (
+    <p className="ll-table-message">
+      {first.view.status === 'unreachable' ? t('agentUnreachableDetail', { detail: first.view.detail }) : t('agentConnecting')}
+    </p>
+  );
+};
+
+const HostRail = ({
   hosts,
   connected,
   selectedHostId,
@@ -175,72 +186,88 @@ const HostColumn = ({
   const t = useTranslate();
   const locale = useLocale();
   const serverCount = (host: HostEntry) => (host.view.status === 'connected' ? host.view.snapshot.summary.server_count : null);
-  const hostStatusText = (host: HostEntry) => {
+  const statusText = (host: HostEntry) => {
     if (host.view.status === 'installing') return t('hostInstalling');
     if (host.view.status === 'connecting') return t('agentConnecting');
     return lastSeenText(t, locale, host);
   };
   const totalServers = hosts.reduce((total, host) => total + (serverCount(host) ?? 0), 0);
+  const hasManyHosts = hosts.length > 1;
+
   return (
-    <Section padding={2} dividers={['end']} style={{ inlineSize: SIDEBAR_WIDTH, flexShrink: 0 }}>
-      <Stack gap={2}>
-        <List header={t('hosts')} density="compact">
-          {hosts.length > 1 && (
-            <Item
-              label={t('hostAllHosts')}
-              description={t('summaryCounts', { servers: totalServers, hosts: hosts.length })}
-              isSelected={selectedHostId === null}
-              onClick={() => onSelectHost(null)}
-            />
-          )}
-          {hosts.map((host) => {
-            const count = serverCount(host);
-            return (
-              <Item
-                key={host.id}
-                label={hostName(t, host)}
-                description={count === null ? hostStatusText(host) : t('summaryCounts', { servers: count, hosts: 1 })}
-                isSelected={selectedHostId === host.id || hosts.length === 1}
-                onClick={() => onSelectHost(host.id)}
-              />
-            );
-          })}
-        </List>
-        {connected.map(({ host, name, snapshot }) =>
-          snapshot.presets.length > 0 ? (
-            <List key={host.id} header={connected.length > 1 ? t('presetsOnHost', { host: name }) : t('presets')} density="compact">
-              {snapshot.presets.map((preset) => (
-                <Item
-                  key={preset.definition.name}
-                  label={preset.definition.name}
-                  description={
-                    preset.ports.length > 0 ? preset.ports.map((port) => `:${port}`).join(' ') : shortenPath(preset.definition.cwd, snapshot.home)
-                  }
-                  endContent={<PresetStateToken state={preset.state} />}
-                />
-              ))}
-            </List>
-          ) : null,
-        )}
-      </Stack>
-    </Section>
+    <nav className="ll-rail" aria-label={t('hosts')}>
+      <h2 className="ll-rail-label">{t('hosts')}</h2>
+      {hasManyHosts && (
+        <button type="button" className="ll-rail-item" aria-current={selectedHostId === null} onClick={() => onSelectHost(null)}>
+          <span className="ll-truncate">{t('hostAllHosts')}</span>
+          <span className="ll-spacer" />
+          <span className="ll-tag">{totalServers}</span>
+        </button>
+      )}
+      {hosts.map((host) => {
+        const name = hostName(t, host);
+        const count = serverCount(host);
+        return (
+          <button
+            key={host.id}
+            type="button"
+            className="ll-rail-item"
+            aria-current={selectedHostId === host.id || !hasManyHosts}
+            aria-label={count === null ? t('hostNotConnected', { name }) : t('hostServerCount', { name, count })}
+            title={count === null ? statusText(host) : undefined}
+            onClick={() => onSelectHost(host.id)}
+          >
+            <span className="ll-truncate">{name}</span>
+            <span className="ll-spacer" />
+            {count === null ? <Icon icon="warning" size="xsm" color="secondary" /> : <span className="ll-tag">{count}</span>}
+          </button>
+        );
+      })}
+      {connected.map(({ host, name, snapshot }) =>
+        snapshot.presets.length > 0 ? (
+          <section key={host.id}>
+            <h2 className="ll-rail-label">{connected.length > 1 ? t('presetsOnHost', { host: name }) : t('presets')}</h2>
+            {snapshot.presets.map((preset) => {
+              const note = presetStateNote(t, preset.state);
+              return (
+                <div key={preset.definition.name} className="ll-rail-preset" title={shortenPath(preset.definition.cwd, snapshot.home)}>
+                  <StatusDot tone={presetTone(preset.state)} />
+                  <span className="ll-truncate">{preset.definition.name}</span>
+                  {note && (
+                    <span className="ll-tag" data-tone={presetTone(preset.state)}>
+                      {note}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        ) : null,
+      )}
+    </nav>
   );
 };
 
-const ServerTable = ({ connected, isShowingHostColumn }: { connected: ConnectedHost[]; isShowingHostColumn: boolean }) => {
+const ServerTable = ({
+  allRows,
+  visibleRows,
+  filter,
+  onFilterChange,
+  isShowingHostColumn,
+}: {
+  allRows: Row[];
+  visibleRows: Row[];
+  filter: RowFilter;
+  onFilterChange: (filter: RowFilter) => void;
+  isShowingHostColumn: boolean;
+}) => {
   const t = useTranslate();
   const locale = useLocale();
-  const [kind, setKind] = useState<Kind>('all');
-  const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortState>([{ sortKey: 'memory', direction: 'descending' }]);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const { begin: beginSweep, dialog: sweepDialog } = useSweep({ onSwept: () => setSelectedKeys(new Set()) });
 
-  const allRows = useMemo(() => connected.flatMap(toRows), [connected]);
-  const rows = useMemo(() => {
-    const visible = allRows.filter((row) => (kind === 'all' || row.kind === kind) && matchesSearch(row, query));
-    return sortRows(visible, sort);
-  }, [allRows, kind, query, sort]);
+  const rows = sortRows(visibleRows, sort);
   const isSelectable = (row: Row) => row.server.is_stoppable;
   // Rows hidden by the filter or the search stay checked and are swept too.
   const checkedRows = allRows.filter((row) => isSelectable(row) && selectedKeys.has(row.id));
@@ -249,57 +276,88 @@ const ServerTable = ({ connected, isShowingHostColumn }: { connected: ConnectedH
   const selection = useTableSelection<Row>({ ...selectionConfig, getRowLabel: (row) => t('sweepTarget', { project: row.title, pid: row.server.pid }) });
   const sorting = useTableSortable<Row, SortKey>({ sort, onSortChange: (next) => setSort(next as SortState) });
 
-  const hostColumn: TableColumn<Row> = { key: 'hostName', header: t('columnHost'), width: pixel(96), renderCell: (row) => row.hostName };
   const columns: TableColumn<Row>[] = [
-    ...(isShowingHostColumn ? [hostColumn] : []),
     {
       key: 'title',
       header: t('columnServer'),
-      width: proportional(2),
+      width: pixel(132),
       renderCell: (row) => (
-        <Stack gap={0.5}>
-          <Text weight="semibold">{row.title}</Text>
-          <Token size="sm" color={kindColors[row.kind]} label={t(kindLabels[row.kind])} />
-        </Stack>
+        <span className="ll-cell-name" title={row.server.cwd ? shortenPath(row.server.cwd, row.home) : undefined}>
+          {row.title}
+        </span>
       ),
     },
-    { key: 'pid', header: t('columnPid'), width: pixel(72), renderCell: (row) => <Text type="code">{row.server.pid}</Text> },
-    { key: 'port', header: t('columnPorts'), width: pixel(110), sortable: true, renderCell: (row) => row.server.ports.map((port) => `:${port}`).join(' ') },
-    { key: 'memory', header: t('columnMemory'), width: pixel(96), align: 'end', sortable: true, renderCell: (row) => formatBytes(locale, row.memory) },
-    { key: 'cpu', header: t('columnCpu'), width: pixel(72), align: 'end', sortable: true, renderCell: (row) => `${row.cpu.toFixed(1)}%` },
-    { key: 'uptime', header: t('columnUptime'), width: pixel(110), sortable: true, renderCell: (row) => formatUptime(t, row.uptime) },
-    { key: 'cwd', header: t('columnFolder'), width: proportional(2), renderCell: (row) => (row.server.cwd ? shortenPath(row.server.cwd, row.home) : '') },
-    { key: 'command', header: t('columnCommand'), width: proportional(3), renderCell: (row) => <Text type="code">{row.server.command_line}</Text> },
+    {
+      key: 'kind',
+      header: t('kindFilter'),
+      width: pixel(92),
+      renderCell: (row) => (
+        <span className="ll-cell-kind">
+          <StatusDot tone={kindTones[row.kind]} />
+          {t(kindLabels[row.kind])}
+        </span>
+      ),
+    },
+    ...(isShowingHostColumn
+      ? [{ key: 'hostName', header: t('columnHost'), width: pixel(64), renderCell: (row: Row) => <span className="ll-cell-quiet">{row.hostName}</span> }]
+      : []),
+    {
+      key: 'port',
+      header: t('columnPorts'),
+      width: pixel(100),
+      sortable: true,
+      renderCell: (row) => <span className="ll-mono ll-cell-code">{row.server.ports.map((port) => `:${port}`).join(' ')}</span>,
+    },
+    { key: 'memory', header: t('columnMemory'), width: pixel(76), align: 'end', sortable: true, renderCell: (row) => <span className="ll-num">{formatBytes(locale, row.memory)}</span> },
+    {
+      key: 'cpu',
+      header: t('columnCpu'),
+      width: pixel(60),
+      align: 'end',
+      sortable: true,
+      renderCell: (row) => <span className="ll-num ll-cell-quiet">{`${row.cpu.toFixed(1)}%`}</span>,
+    },
+    { key: 'uptime', header: t('columnUptime'), width: pixel(104), sortable: true, renderCell: (row) => <span className="ll-cell-quiet">{formatUptime(t, row.uptime)}</span> },
+    { key: 'pid', header: t('columnPid'), width: pixel(72), renderCell: (row) => <span className="ll-mono ll-cell-code ll-cell-quiet">{row.server.pid}</span> },
+    {
+      key: 'command',
+      header: t('columnCommand'),
+      width: proportional(1),
+      renderCell: (row) => (
+        <span className="ll-mono ll-cell-code ll-cell-quiet" title={row.server.command_line}>
+          {row.server.command_line}
+        </span>
+      ),
+    },
   ];
 
   return (
-    <Stack gap={2} style={{ flexGrow: 1, minInlineSize: 0, padding: 'var(--spacing-3)' }}>
+    <div className="ll-table-pane">
       {sweepDialog}
-      <Stack direction="horizontal" gap={2} vAlign="center" wrap="wrap">
-        <SegmentedControl label={t('kindFilter')} value={kind} onChange={(value) => setKind(value as Kind)} size="sm">
+      <div className="ll-toolbar">
+        <SegmentedControl label={t('kindFilter')} value={filter.kind} onChange={(value) => onFilterChange({ ...filter, kind: kinds.find((each) => each === value) ?? 'all' })} size="sm">
           {kinds.map((each) => (
             <SegmentedControlItem key={each} value={each} label={t(kindLabels[each])} />
           ))}
         </SegmentedControl>
-        <TextInput type="search" label={t('search')} isLabelHidden placeholder={t('searchPlaceholder')} value={query} onChange={setQuery} width={240} />
-        <Button
-          variant="destructive"
-          size="sm"
-          label={t('sweepChecked', { count: checkedRows.length })}
-          isDisabled={checkedRows.length === 0}
-          onClick={() => beginSweep(toHostSweeps(checkedRows))}
+        <TextInput type="search" size="sm" label={t('search')} isLabelHidden placeholder={t('searchPlaceholder')} value={filter.query} onChange={(query) => onFilterChange({ ...filter, query })} width={260} />
+        <span className="ll-spacer" />
+        {checkedRows.length > 0 && (
+          <Button variant="destructive" size="sm" label={t('sweepChecked', { count: checkedRows.length })} onClick={() => beginSweep(toHostSweeps(checkedRows))} />
+        )}
+      </div>
+      <div className="ll-table-scroll">
+        <Table<Row>
+          data={rows}
+          columns={columns}
+          idKey="id"
+          density="compact"
+          hasHover
+          textOverflow="truncate"
+          plugins={{ selection, sort: sorting }}
+          emptyState={<Text color="secondary">{t('noMatchingServers')}</Text>}
         />
-      </Stack>
-      <Table<Row>
-        data={rows}
-        columns={columns}
-        idKey="id"
-        density="compact"
-        hasHover
-        textOverflow="truncate"
-        plugins={{ selection, sort: sorting }}
-        emptyState={<Text color="secondary">{t('noMatchingServers')}</Text>}
-      />
-    </Stack>
+      </div>
+    </div>
   );
 };

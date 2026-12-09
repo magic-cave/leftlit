@@ -22,3 +22,9 @@
 .ll-btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; block-size: 22px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: var(--radius-inner); font-size: 11px; font-weight: 500; color: var(--color-text-primary); white-space: nowrap; }
 .ll-btn:hover { background: var(--color-overlay-hover); }
 .ll-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+/* Every window's head row: the same height and arrangement, so the four windows read as one app. */
+.ll-window { display: flex; flex-direction: column; block-size: 100%; color: var(--color-text-primary); font-family: var(--font-family-body); font-size: 13px; }
+.ll-titlebar { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 0 16px; min-block-size: 48px; box-sizing: border-box; border-block-end: 1px solid var(--color-border); }
+.ll-title { font-size: 14px; font-weight: 600; }
+.ll-titlebar-meta { font-size: 12px; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
