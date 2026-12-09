@@ -78,6 +78,7 @@ mod tests {
             started_at: 1_000 + u64::from(pid),
             cwd: Some(cwd.to_string()),
             command_line: format!("node vite {pid}"),
+            program_name: Some("node".to_string()),
             name: "node".to_string(),
             process_group: None,
         }

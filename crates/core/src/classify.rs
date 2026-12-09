@@ -10,6 +10,11 @@ use crate::protocol::{
 /// macOS apps and system services run with `/` as their working folder; dev servers do not.
 const SYSTEM_CWD: &str = "/";
 
+/// Coding agents open a port of their own while they run, from the project they work in.
+const CODING_AGENT_PROGRAMS: [&str; 2] = ["claude", "codex"];
+/// Paseo names its processes by title, such as `Paseo Daemon` and `Paseo Supervisor`.
+const CODING_AGENT_TITLE_PREFIX: &str = "Paseo";
+
 pub fn build_snapshot(sample: &HostSample) -> Snapshot {
     let tree = ProcessTree::new(&sample.processes);
     let live_leaders = live_preset_leaders(&sample.presets, &tree);
@@ -74,6 +79,14 @@ pub fn stop_refusal(
         return Some(StopRefusal::AgentLineage);
     }
     None
+}
+
+/// Told by the program the process was started as, since the executable may be named after
+/// its version.
+fn is_coding_agent(process: &ProcessSample) -> bool {
+    process.program_name.as_deref().is_some_and(|program| {
+        CODING_AGENT_PROGRAMS.contains(&program) || program.starts_with(CODING_AGENT_TITLE_PREFIX)
+    })
 }
 
 /// Apps and services run from `/` on macOS and from the home folder itself as systemd user
@@ -204,7 +217,9 @@ fn collect_servers(
             let preset = tree.owning_preset(pid, live_leaders);
             let role = if preset.is_some() {
                 ServerRole::Preset
-            } else if is_in_default_view(process, sample.current_uid, &sample.home) {
+            } else if !is_coding_agent(process)
+                && is_in_default_view(process, sample.current_uid, &sample.home)
+            {
                 ServerRole::Leftover
             } else {
                 ServerRole::Hidden
@@ -350,6 +365,7 @@ mod tests {
             started_at: 1_000 + u64::from(pid),
             cwd: Some(cwd.to_string()),
             command_line: format!("node vite --pid {pid}"),
+            program_name: Some("node".to_string()),
             name: "node".to_string(),
             process_group: None,
         }
@@ -549,6 +565,118 @@ mod tests {
 
             assert_eq!(snapshot.presets[0].state, PresetState::Stopped);
             assert_eq!(snapshot.summary.preset_bytes, 0);
+        }
+    }
+
+    mod coding_agents {
+        use super::*;
+        use crate::observation::{PresetRun, PresetSample};
+        use crate::preset::PresetDefinition;
+
+        fn session(pid: u32, parent_pid: u32, program: &str) -> ProcessSample {
+            let mut session = process(pid, parent_pid, PROJECT);
+            session.program_name = Some(program.to_string());
+            session.name = program.to_string();
+            session
+        }
+
+        #[test]
+        fn hides_a_session_working_in_a_project_folder() {
+            let snapshot = build_snapshot(&sample(
+                vec![session(10, 1, "claude")],
+                vec![listen(10, 41234)],
+            ));
+
+            let row = server(&snapshot, 10);
+            assert_eq!(row.role, ServerRole::Hidden);
+            assert!(!row.is_stoppable);
+            assert_eq!(snapshot.summary.server_count, 0);
+            assert_eq!(snapshot.summary.leftover_bytes, 0);
+        }
+
+        #[test]
+        fn forms_no_duplicate_group_from_two_sessions_in_one_folder() {
+            let snapshot = build_snapshot(&sample(
+                vec![session(10, 1, "claude"), session(11, 1, "claude")],
+                vec![listen(10, 41234), listen(11, 41235)],
+            ));
+
+            assert!(snapshot.duplicate_groups.is_empty());
+        }
+
+        #[test]
+        fn keeps_a_dev_server_started_through_a_shell_as_a_leftover() {
+            let snapshot = build_snapshot(&sample(
+                vec![
+                    session(10, 1, "claude"),
+                    process(11, 10, PROJECT),
+                    process(12, 11, PROJECT),
+                ],
+                vec![listen(10, 41234), listen(12, 5173)],
+            ));
+
+            assert_eq!(server(&snapshot, 10).role, ServerRole::Hidden);
+            assert_eq!(server(&snapshot, 12).role, ServerRole::Leftover);
+            assert_eq!(snapshot.summary.server_count, 1);
+        }
+
+        #[test]
+        fn leaves_a_session_started_by_a_preset_to_the_preset() {
+            let mut host = sample(
+                vec![process(50, 1, PROJECT), session(51, 50, "claude")],
+                vec![listen(51, 41234)],
+            );
+            host.presets = vec![PresetSample {
+                definition: PresetDefinition {
+                    name: "agent".into(),
+                    command: "claude".into(),
+                    cwd: PROJECT.into(),
+                    ports: Vec::new(),
+                    env: Default::default(),
+                },
+                is_defined: true,
+                run: Some(PresetRun {
+                    leader_pid: 50,
+                    started_at: 1_050,
+                    exit_code: None,
+                    is_group_alive: true,
+                }),
+            }];
+
+            let snapshot = build_snapshot(&host);
+
+            assert_eq!(server(&snapshot, 51).role, ServerRole::Preset);
+        }
+
+        #[test]
+        fn recognizes_a_session_whose_executable_is_named_after_its_version() {
+            let mut versioned = session(10, 1, "claude");
+            versioned.name = "2.1.337".to_string();
+
+            let snapshot = build_snapshot(&sample(vec![versioned], vec![listen(10, 41234)]));
+
+            assert_eq!(server(&snapshot, 10).role, ServerRole::Hidden);
+        }
+
+        #[test]
+        fn hides_codex_and_the_paseo_daemon_too() {
+            let snapshot = build_snapshot(&sample(
+                vec![session(10, 1, "codex"), session(20, 1, "Paseo Daemon")],
+                vec![listen(10, 41234), listen(20, 6767)],
+            ));
+
+            assert_eq!(server(&snapshot, 10).role, ServerRole::Hidden);
+            assert_eq!(server(&snapshot, 20).role, ServerRole::Hidden);
+        }
+
+        #[test]
+        fn does_not_mistake_a_program_that_only_contains_an_agent_name() {
+            let snapshot = build_snapshot(&sample(
+                vec![session(10, 1, "claude-proxy")],
+                vec![listen(10, 8080)],
+            ));
+
+            assert_eq!(server(&snapshot, 10).role, ServerRole::Leftover);
         }
     }
 

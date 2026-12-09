@@ -123,22 +123,27 @@ impl Sampler {
     fn process_samples(&self, sockets: &[ListenerSocket]) -> Vec<ProcessSample> {
         let listener_pids: HashSet<u32> = sockets.iter().map(|socket| socket.pid).collect();
         whole_processes(&self.system)
-            .map(|process| ProcessSample {
-                pid: process.pid().as_u32(),
-                parent_pid: process.parent().map(Pid::as_u32),
-                uid: process.user_id().map(|uid| **uid),
-                memory_bytes: process.memory(),
-                cpu_percent: process.cpu_usage(),
-                started_at: process.start_time(),
-                cwd: process.cwd().map(|cwd| cwd.to_string_lossy().into_owned()),
-                command_line: join_command(process.cmd()),
-                name: process.name().to_string_lossy().into_owned(),
-                process_group: listener_pids
-                    .contains(&process.pid().as_u32())
-                    .then(|| process_group_of(process.pid().as_u32()))
-                    .flatten(),
-            })
+            .map(|process| process_sample(process, listener_pids.contains(&process.pid().as_u32())))
             .collect()
+    }
+}
+
+/// Owner, working folder and command line are read only for listeners; see `refresh_processes`.
+fn process_sample(process: &Process, is_listener: bool) -> ProcessSample {
+    ProcessSample {
+        pid: process.pid().as_u32(),
+        parent_pid: process.parent().map(Pid::as_u32),
+        uid: process.user_id().map(|uid| **uid),
+        memory_bytes: process.memory(),
+        cpu_percent: process.cpu_usage(),
+        started_at: process.start_time(),
+        cwd: process.cwd().map(|cwd| cwd.to_string_lossy().into_owned()),
+        command_line: join_command(process.cmd()),
+        program_name: program_name(process.cmd()),
+        name: process.name().to_string_lossy().into_owned(),
+        process_group: is_listener
+            .then(|| process_group_of(process.pid().as_u32()))
+            .flatten(),
     }
 }
 
@@ -220,6 +225,14 @@ fn join_command(parts: &[std::ffi::OsString]) -> String {
         .join(" ")
 }
 
+/// Read from the first argument rather than the joined command line, which cannot be split
+/// back when a path or a title such as `Paseo Daemon` holds a space.
+fn program_name(parts: &[std::ffi::OsString]) -> Option<String> {
+    let first = parts.first()?;
+    let file_name = std::path::Path::new(first).file_name()?;
+    Some(file_name.to_string_lossy().into_owned())
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -264,6 +277,64 @@ mod tests {
         for thread in parked {
             thread.thread().unpark();
             thread.join().unwrap();
+        }
+    }
+
+    mod program_name {
+        use super::*;
+        use std::os::unix::process::CommandExt;
+        use std::process::{Child, Command};
+
+        struct Running(Child);
+
+        impl Drop for Running {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        /// Starts `sleep` under another first argument, as a launcher or a process title would.
+        fn sampled_as(first_argument: &str) -> ProcessSample {
+            let child = Running(
+                Command::new("sleep")
+                    .arg0(first_argument)
+                    .arg("30")
+                    .spawn()
+                    .unwrap(),
+            );
+            let pid = Pid::from_u32(child.0.id());
+            let mut system = new_system().unwrap();
+            // Until `exec` completes, the child still carries this test binary's command line.
+            for _ in 0..200 {
+                system.refresh_processes_specifics(
+                    ProcessesToUpdate::Some(&[pid]),
+                    true,
+                    ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+                );
+                let process = system.process(pid).unwrap();
+                if process.cmd().first().map(std::ffi::OsString::as_os_str)
+                    == Some(std::ffi::OsStr::new(first_argument))
+                {
+                    return process_sample(process, true);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("PID {pid} never ran as {first_argument}");
+        }
+
+        #[test]
+        fn is_the_file_name_of_the_first_argument_even_when_its_path_holds_a_space() {
+            let sample = sampled_as("/home/me/my tools/claude");
+
+            assert_eq!(sample.program_name.as_deref(), Some("claude"));
+        }
+
+        #[test]
+        fn keeps_a_process_title_that_holds_a_space_whole() {
+            let sample = sampled_as("Paseo Daemon");
+
+            assert_eq!(sample.program_name.as_deref(), Some("Paseo Daemon"));
         }
     }
 }

@@ -34,6 +34,10 @@ pub struct ProcessSample {
     /// `None` when the Agent may not read it, as for other users' processes.
     pub cwd: Option<String>,
     pub command_line: String,
+    /// The file name of the first command-line argument: the program the process was started
+    /// as, which outlives an executable renamed to a version number. `None` when the command
+    /// line is unreadable, as for processes that do not listen.
+    pub program_name: Option<String>,
     pub name: String,
     /// Read for listeners only, to tell which Preset's process group they are in.
     pub process_group: Option<u32>,
