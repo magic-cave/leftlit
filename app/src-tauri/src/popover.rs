@@ -72,6 +72,9 @@ fn convert_to_panel(app: &AppHandle) -> Result<(), Box<dyn Error>> {
             .can_join_all_spaces()
             .into(),
     );
+    // The corner radius rounds only the content; a clear window keeps the corners it cuts from
+    // showing the panel's square background.
+    panel.set_transparent(true);
     panel.set_corner_radius(CORNER_RADIUS);
 
     let events = PopoverEvents::new();
