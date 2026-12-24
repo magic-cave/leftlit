@@ -30,7 +30,21 @@
   const tunnelCase = query.get('tunnel');
   const KEPT_QUERY_KEYS = ['locale', 'hosts', 'conflict', 'shifted', 'blocker', 'tunnel'];
 
-  const server = ({ pid, ports, loopbackOnlyPorts = [], megabytes, cpu, ageSeconds, cwd, commandLine, name, role = 'leftover', preset = null, isStoppable = true }) => ({
+  /** A repository in `~/dev` on its default branch, unless a case says otherwise. */
+  const project = ({ repository, path = null, branch = 'main', isWorktree = false, isDefaultBranch = branch === 'main' }) => ({
+    repository,
+    path,
+    branch,
+    is_default_branch: isDefaultBranch,
+    is_worktree: isWorktree,
+  });
+
+  const projectAt = (cwd) => {
+    const [, repository, path] = cwd?.match(/\/dev\/([^/]+)(?:\/(.+))?$/) ?? [];
+    return repository ? project({ repository, path }) : null;
+  };
+
+  const server = ({ pid, ports, loopbackOnlyPorts = [], megabytes, cpu, ageSeconds, cwd, project = projectAt(cwd), commandLine, name, role = 'leftover', preset = null, isStoppable = true }) => ({
     pid,
     ports,
     loopback_only_ports: loopbackOnlyPorts,
@@ -38,6 +52,7 @@
     cpu_percent: cpu,
     started_at: SAMPLED_AT_SECONDS - ageSeconds,
     cwd,
+    project,
     command_line: commandLine,
     name,
     role,
@@ -98,7 +113,12 @@
       server({ pid: 43150, ports: [5175], megabytes: 274, cpu: 0.0, ageSeconds: 7 * HOUR + 5 * MINUTE, cwd: `${MAC_HOME}/dev/booking`, commandLine: `node ${MAC_HOME}/dev/booking/node_modules/.bin/vite --config ${MAC_HOME}/dev/booking/config/vite.development.config.ts --host 127.0.0.1 --port 5175`, name: 'node' }),
       server({ pid: 47201, ports: [4002], megabytes: 131, cpu: 0.1, ageSeconds: 13 * MINUTE, cwd: `${MAC_HOME}/dev/booking`, commandLine: 'node ./node_modules/.bin/tsx server/index.ts --port 4002', name: 'node' }),
       server({ pid: 43151, ports: [4001], megabytes: 126, cpu: 0.0, ageSeconds: 7 * HOUR + 4 * MINUTE, cwd: `${MAC_HOME}/dev/booking`, commandLine: 'node ./node_modules/.bin/tsx server/index.ts --port 4001', name: 'node' }),
-      server({ pid: 39120, ports: [8000], megabytes: 96, cpu: 0.0, ageSeconds: 5 * HOUR + 40 * MINUTE, cwd: `${MAC_HOME}/dev/notes`, commandLine: 'python3 -m http.server 8000', name: 'python3' }),
+      server({ pid: 39120, ports: [8000], megabytes: 96, cpu: 0.0, ageSeconds: 5 * HOUR + 40 * MINUTE, cwd: `${MAC_HOME}/dev/notes`, project: null, commandLine: 'python3 -m http.server 8000', name: 'python3' }),
+      // One monorepo: two of its folders, and one of them again in two worktrees, the second with names too long for a row.
+      server({ pid: 52110, ports: [5180], megabytes: 233, cpu: 0.6, ageSeconds: 33 * MINUTE, cwd: `${MAC_HOME}/dev/market/apps/web`, project: project({ repository: 'market', path: 'apps/web', branch: 'feat/search' }), commandLine: 'node ./node_modules/.bin/vite --port 5180', name: 'node' }),
+      server({ pid: 52111, ports: [4100], megabytes: 117, cpu: 0.1, ageSeconds: 33 * MINUTE, cwd: `${MAC_HOME}/dev/market/apps/api`, project: project({ repository: 'market', path: 'apps/api', branch: 'feat/search' }), commandLine: 'node ./node_modules/.bin/tsx src/index.ts', name: 'node' }),
+      server({ pid: 52340, ports: [5181], megabytes: 226, cpu: 0.3, ageSeconds: 18 * MINUTE, cwd: `${MAC_HOME}/dev/market/.worktrees/fix-cart/apps/web`, project: project({ repository: 'market', path: 'apps/web', branch: 'fix-cart', isWorktree: true }), commandLine: 'node ./node_modules/.bin/vite --port 5181', name: 'node' }),
+      server({ pid: 52477, ports: [5182], megabytes: 219, cpu: 0.2, ageSeconds: 11 * MINUTE, cwd: `${MAC_HOME}/dev/market/.worktrees/checkout/packages/checkout-experience/storybook`, project: project({ repository: 'market', path: 'packages/checkout-experience/storybook', branch: 'feature/MARKET-1482-keep-the-cart-when-the-session-expires', isWorktree: true }), commandLine: 'node ./node_modules/.bin/storybook dev --port 5182', name: 'node' }),
       server({ pid: 612, ports: [5000, 7000], megabytes: 38, cpu: 0.0, ageSeconds: 6 * 24 * HOUR, cwd: null, commandLine: '/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter', name: 'ControlCenter', role: 'hidden' }),
     ],
     presets: [

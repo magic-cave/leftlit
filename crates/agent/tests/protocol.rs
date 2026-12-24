@@ -14,9 +14,9 @@ use leftlit_core::preset::{PresetDefinition, parse_presets};
 use leftlit_core::protocol::{
     AgentHello, AgentMessage, ClientHello, ClientMessage, LogLines, LogTailRequest,
     PROTOCOL_VERSION, PresetName, PresetPutRequest, PresetStartRequest, PresetStartResult,
-    PresetState, PresetStopped, PresetView, ProtocolErrorCode, Reply, Request, Server, ServerRole,
-    Snapshot, StopOutcome, StopRequest, Stopped, SweepRequest, SweepSelection, decode_line,
-    encode_line,
+    PresetState, PresetStopped, PresetView, Project, ProtocolErrorCode, Reply, Request, Server,
+    ServerRole, Snapshot, StopOutcome, StopRequest, Stopped, SweepRequest, SweepSelection,
+    decode_line, encode_line,
 };
 use rustix::process::{Pid as GroupId, Signal, kill_process_group, test_kill_process_group};
 use tempfile::TempDir;
@@ -480,6 +480,37 @@ mod snapshot {
             assert_eq!(server.role, ServerRole::Leftover);
             assert!(server.memory_bytes > 0);
         }
+    }
+
+    #[test]
+    fn names_the_repository_folder_and_branch_and_follows_a_branch_switch() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(folder.path()).unwrap().join("shop");
+        let head = root.join(".git/HEAD");
+        std::fs::create_dir_all(root.join("web")).unwrap();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        std::fs::write(&head, "ref: refs/heads/main\n").unwrap();
+        let helper = ChildListener::start_in(&root.join("web"));
+        let agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+
+        let on_main = wait_for_server(&mut stream, helper.pid()).project;
+        std::fs::write(&head, "ref: refs/heads/fix-cart\n").unwrap();
+        let after_switch = Some(Project {
+            repository: "shop".into(),
+            path: Some("web".into()),
+            branch: Some("fix-cart".into()),
+            is_default_branch: false,
+            is_worktree: false,
+        });
+
+        assert_eq!(on_main.unwrap().branch.as_deref(), Some("main"));
+        wait_for_snapshot(&mut stream, |snapshot| {
+            snapshot
+                .servers
+                .iter()
+                .any(|server| server.pid == helper.pid() && server.project == after_switch)
+        });
     }
 }
 

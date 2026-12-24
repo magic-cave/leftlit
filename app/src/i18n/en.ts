@@ -169,7 +169,7 @@ export const en = {
   samplingFailed: 'Showing the last good sample: {detail}',
   save: 'Save',
   search: 'Search',
-  searchPlaceholder: 'Name, port, folder, command',
+  searchPlaceholder: 'Name, branch, port, folder, command',
   settings: 'Settings',
   settingsGeneral: 'General',
   showAll: 'Show all',

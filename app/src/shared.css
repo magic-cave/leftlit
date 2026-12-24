@@ -21,6 +21,9 @@
 :is(.ll-row-main, .ll-rail-preset) > .ll-tag[data-tone='shifted'] { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :is(.ll-row-main, .ll-rail-preset) > .ll-truncate:has(+ .ll-tag[data-tone='shifted']) { flex-shrink: 9999; min-inline-size: 48px; }
 
+/* The branch beside a server's name: it gives up its room before the name does. */
+.ll-branch { flex: 0 9999 auto; font-size: 11px; font-weight: 400; color: var(--color-text-secondary); }
+
 /* A small bordered button for actions inside a dense row, where Astryx's smallest button does not fit. */
 .ll-btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; max-inline-size: 100%; block-size: 22px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: var(--radius-inner); font-size: 11px; font-weight: 500; color: var(--color-text-primary); white-space: nowrap; }
 .ll-btn:hover { background: var(--color-overlay-hover); }
@@ -35,5 +38,5 @@
 
 /* A long Sweep list scrolls inside the sheet so its buttons stay on screen in the 480px popover. */
 .ll-sweep-targets { max-block-size: 40vh; overflow-y: auto; }
-.ll-sweep-facts { display: block; }
+.ll-sweep-facts { display: block; overflow-wrap: anywhere; }
 .ll-sweep-command { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 11px; }

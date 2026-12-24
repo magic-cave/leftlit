@@ -243,6 +243,7 @@ fn collect_servers(
                 cpu_percent: process.cpu_percent,
                 started_at: process.started_at,
                 cwd: process.cwd.clone(),
+                project: process.project.clone(),
                 command_line: process.command_line.clone(),
                 name: process.name.clone(),
                 role,
@@ -380,6 +381,7 @@ fn summarize(
 mod tests {
     use super::*;
     use crate::observation::ListenerSocket;
+    use crate::protocol::Project;
 
     const ME: u32 = 501;
     const SOMEONE_ELSE: u32 = 0;
@@ -397,6 +399,7 @@ mod tests {
             cpu_percent: 1.0,
             started_at: 1_000 + u64::from(pid),
             cwd: Some(cwd.to_string()),
+            project: None,
             command_line: "node ./node_modules/.bin/vite".to_string(),
             program_name: Some("node".to_string()),
             name: "node".to_string(),
@@ -790,6 +793,27 @@ mod tests {
 
             assert_eq!(server(&snapshot, 10).ports, vec![5173, 9229]);
             assert_eq!(server(&snapshot, 10).loopback_only_ports, vec![9229]);
+        }
+
+        #[test]
+        fn carries_the_project_of_the_process_that_holds_the_row() {
+            let project = Project {
+                repository: "shop".to_string(),
+                path: Some("web".to_string()),
+                branch: Some("fix-cart".to_string()),
+                is_default_branch: false,
+                is_worktree: true,
+            };
+            let mut in_repository = process(10, 1, PROJECT);
+            in_repository.project = Some(project.clone());
+
+            let snapshot = build_snapshot(&sample(
+                vec![in_repository, process(11, 1, "/Users/me/notes")],
+                vec![listen(10, 5173), listen(11, 8000)],
+            ));
+
+            assert_eq!(server(&snapshot, 10).project, Some(project));
+            assert_eq!(server(&snapshot, 11).project, None);
         }
 
         #[test]

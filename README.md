@@ -11,6 +11,7 @@ Port tools such as LeftOpen, strayport, Portreaper, PortKiller and Port Pilot sh
 - **Every machine, one menu.** Add a remote host by its SSH alias (for example a headless Linux box) and its servers appear next to this Mac's. Leftlit installs and upgrades its Agent there for you.
 - **Start servers, not just stop them.** Define Presets (command, folder, expected ports, environment) in the app or by hand in `~/.config/leftlit/presets.toml`, switch them on and off, and follow their logs live. They keep running when the app quits.
 - **See what is wasted.** Servers started from the same folder by the same command are grouped as duplicates, with memory counted for each server and its child processes, so a Vite pushed to 5174 and forgotten stands out. Clean them up one by one or in one confirmed sweep.
+- **Tell checkouts apart.** Servers are listed by repository and folder, such as `leftlit / app`, with the branch beside them for worktrees and branches other than the default.
 - **Light and dark.** The popover follows the system appearance and language (English, Korean).
 
 ## Install

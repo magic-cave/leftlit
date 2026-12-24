@@ -4,6 +4,7 @@ mod bridge;
 mod logs;
 mod observe;
 mod presets;
+mod project;
 mod server;
 mod stop;
 

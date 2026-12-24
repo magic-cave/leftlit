@@ -9,7 +9,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { useRef, useState, type ReactNode } from 'react';
 import './shared.css';
 import { planSweep, sweep } from './agent';
-import { formatBytes, formatUptime, serverTitle, uptimeSeconds } from './format';
+import { formatBytes, formatUptime, serverBranch, serverLabel, serverTitle, uptimeSeconds } from './format';
 import { useLocale, useTranslate } from './i18n';
 import type { Server } from './protocol/Server';
 import type { SweepPlan } from './protocol/SweepPlan';
@@ -48,6 +48,8 @@ const partition = <T,>(
 };
 
 const DIALOG_WIDTH = 360;
+// Goal: a long repository path never cuts off the PID that ends the label.
+const SWEEP_LABEL_LINES = 2;
 
 const totalTargets = (plans: HostPlan[]) => plans.reduce((total, { plan }) => total + plan.targets.length, 0);
 const totalFreed = (plans: HostPlan[]) => plans.reduce((total, { plan }) => total + plan.freed_memory_bytes, 0);
@@ -174,6 +176,7 @@ const SweepSheet = ({
                   <Item
                     key={server.pid}
                     label={t('sweepTarget', { project: serverTitle(server), pid: server.pid })}
+                    labelLines={SWEEP_LABEL_LINES}
                     description={<TargetDetail server={server} sampledAtMs={plan.sampled_at_ms} />}
                     endContent={<Text type="supporting">{formatBytes(locale, server.memory_bytes)}</Text>}
                   />
@@ -212,7 +215,8 @@ const SweepSheet = ({
               {failed.map(({ hostName, failure, server }) => (
                 <Item
                   key={`${hostName}:${failure.pid}`}
-                  label={t('sweepTarget', { project: server ? serverTitle(server) : failure.pid, pid: failure.pid })}
+                  label={t('sweepTarget', { project: server ? serverLabel(server) : failure.pid, pid: failure.pid })}
+                  labelLines={SWEEP_LABEL_LINES}
                   description={outcomes.length > 1 ? `${hostName} · ${reasonFor(t, failure.error.code)}` : reasonFor(t, failure.error.code)}
                 />
               ))}
@@ -225,13 +229,14 @@ const SweepSheet = ({
   }
 };
 
-/** Tells the targets of one Duplicate group apart, whose folder name is the same. */
+/** Tells apart targets of the same name: the members of one Duplicate group, or one folder in several worktrees. */
 const TargetDetail = ({ server, sampledAtMs }: { server: Server; sampledAtMs: number }) => {
   const t = useTranslate();
   const ports = server.ports.map((port) => `:${port}`).join(' ');
+  const facts = [serverBranch(server), ports, formatUptime(t, uptimeSeconds(server, sampledAtMs))].filter(Boolean).join(' · ');
   return (
     <>
-      <span className="ll-sweep-facts ll-num">{`${ports} · ${formatUptime(t, uptimeSeconds(server, sampledAtMs))}`}</span>
+      <span className="ll-sweep-facts ll-num">{facts}</span>
       <span className="ll-sweep-command ll-mono" title={server.command_line}>
         {server.command_line}
       </span>

@@ -171,7 +171,7 @@ export const ko: Messages = {
   samplingFailed: '마지막으로 읽은 정보를 보여 주는 중: {detail}',
   save: '저장',
   search: '검색',
-  searchPlaceholder: '이름, 포트, 폴더, 명령줄',
+  searchPlaceholder: '이름, 브랜치, 포트, 폴더, 명령줄',
   settings: '설정',
   settingsGeneral: '일반',
   showAll: '모두 보기',

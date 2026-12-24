@@ -182,6 +182,8 @@ pub struct Server {
     #[ts(type = "number")]
     pub started_at: u64,
     pub cwd: Option<String>,
+    /// Where `cwd` is in a Git repository; `None` outside one, or when it cannot be read.
+    pub project: Option<Project>,
     pub command_line: String,
     pub name: String,
     pub role: ServerRole,
@@ -189,6 +191,21 @@ pub struct Server {
     pub preset: Option<String>,
     /// True only for a Leftover that `stop` accepts: not another user's, nor the Agent or its ancestors.
     pub is_stoppable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Project {
+    /// The repository's folder name; for a worktree, the one of the repository it is linked to.
+    pub repository: String,
+    /// The working folder inside the checkout, such as `crates/agent`; `None` at its root.
+    pub path: Option<String>,
+    /// The first 7 characters of the commit when no branch is checked out; `None` when the
+    /// repository keeps it where the Agent cannot read it.
+    pub branch: Option<String>,
+    pub is_default_branch: bool,
+    /// Checked out with `git worktree`, beside the repository's main checkout.
+    pub is_worktree: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

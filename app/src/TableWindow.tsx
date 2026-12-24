@@ -16,12 +16,14 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { ArrowLeft } from 'lucide-react';
 import { useState } from 'react';
 import { backToPopover } from './agent';
-import { formatBytes, formatUptime, serverTitle, shortenPath, uptimeSeconds } from './format';
+import { formatBytes, formatUptime, serverLabel, shortenPath, uptimeSeconds } from './format';
 import type { HostEntry } from './host/HostEntry';
 import { hostName, lastSeenText } from './hostScope';
 import { useLocale, useTranslate, type Translate } from './i18n';
 import type { MessageKey } from './i18n/en';
 import type { Server } from './protocol/Server';
+import { ServerName } from './ServerName';
+import { matchesSearch } from './serverSearch';
 import { presetStateNote, presetTone, StatusDot, type DotTone } from './StatusDot';
 import { useSweep, type HostSweep } from './SweepDialog';
 import { TitleBar } from './TitleBar';
@@ -79,7 +81,7 @@ const toRows = ({ host, name, snapshot }: ConnectedHost): Row[] => {
     home: snapshot.home,
     server,
     kind: kindOf(server),
-    title: server.preset ?? serverTitle(server),
+    title: server.preset ?? serverLabel(server),
     memory: server.memory_bytes,
     port: server.ports[0] ?? 0,
     cpu: server.cpu_percent,
@@ -99,12 +101,7 @@ const toHostSweeps = (rows: Row[]): HostSweep[] => {
   return [...byHost.values()];
 };
 
-const matchesSearch = (row: Row, query: string) => {
-  if (!query) return true;
-  const { server } = row;
-  const haystack = [row.title, row.hostName, String(server.pid), server.cwd ?? '', server.command_line, ...server.ports.map(String)].join(' ').toLowerCase();
-  return haystack.includes(query.toLowerCase());
-};
+const describeFolder = ({ server, home }: Row) => [server.cwd && shortenPath(server.cwd, home), server.project?.branch].filter(Boolean).join(' · ') || undefined;
 
 const sortRows = (rows: Row[], sort: SortState) => {
   const [first] = sort;
@@ -281,10 +278,14 @@ const ServerTable = ({
     {
       key: 'title',
       header: t('columnServer'),
-      width: pixel(132),
+      width: pixel(184),
       renderCell: (row) => (
-        <span className="ll-cell-name" title={row.server.cwd ? shortenPath(row.server.cwd, row.home) : undefined}>
-          {row.title}
+        <span className="ll-cell-name" title={describeFolder(row)}>
+          {row.server.preset === null ? (
+            <ServerName server={row.server} className="ll-cell-title" />
+          ) : (
+            <span className="ll-cell-title ll-truncate">{row.server.preset}</span>
+          )}
         </span>
       ),
     },

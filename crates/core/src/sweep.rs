@@ -78,6 +78,7 @@ mod tests {
             cpu_percent: 0.0,
             started_at: 1_000 + u64::from(pid),
             cwd: Some(cwd.to_string()),
+            project: None,
             command_line: "node vite".to_string(),
             program_name: Some("node".to_string()),
             name: "node".to_string(),

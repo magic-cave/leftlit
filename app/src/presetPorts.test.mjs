@@ -4,13 +4,14 @@ import { blockerTitle, expectActualPorts, findPortHolders, findPortShift, groupB
 
 const SAMPLED_AT_SECONDS = 1_800_000_000;
 
-const server = ({ pid, ports, ageSeconds = 600, role = 'leftover', preset = null, isStoppable = role === 'leftover', cwd = '/Users/me/dev/docs-site' }) => ({
+const server = ({ pid, ports, ageSeconds = 600, role = 'leftover', preset = null, isStoppable = role === 'leftover', cwd = '/Users/me/dev/docs-site', project = null }) => ({
   pid,
   ports,
   memory_bytes: 0,
   cpu_percent: 0,
   started_at: SAMPLED_AT_SECONDS - ageSeconds,
   cwd,
+  project,
   command_line: 'vite',
   name: 'node',
   role,

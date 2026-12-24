@@ -1,4 +1,4 @@
-import { serverTitle, uptimeSeconds } from './format.ts';
+import { serverLabel, uptimeSeconds } from './format.ts';
 import type { PortConflict } from './protocol/PortConflict';
 import type { PresetDefinition } from './protocol/PresetDefinition';
 import type { PresetView } from './protocol/PresetView';
@@ -74,7 +74,7 @@ export const groupByBlocker = (conflicts: PortConflict[], snapshot: Snapshot): {
   return { blockers: [...blockers.values()], unlisted };
 };
 
-export const blockerTitle = ({ server }: PortBlocker): string => server.preset ?? serverTitle(server);
+export const blockerTitle = ({ server }: PortBlocker): string => server.preset ?? serverLabel(server);
 
 /** Mirrors what the Agent accepts: a Preset, or a Leftover it does not refuse. */
 export const isBlockerStoppable = ({ server }: PortBlocker): boolean => server.preset !== null || (server.role === 'leftover' && server.is_stoppable);

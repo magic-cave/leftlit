@@ -45,8 +45,21 @@ export const shortenPath = (path: string, home: string): string =>
 
 export const folderName = (path: string): string => path.split('/').filter(Boolean).pop() ?? path;
 
-/** The project folder's name, or the process name for an app or service running from `/`. */
+/**
+ * The repository and the folder inside it, such as `leftlit / app`. Outside a repository, the working folder's name,
+ * or the process name for an app or service running from `/`.
+ */
 export const serverTitle = (server: Server): string => {
+  if (server.project) return [server.project.repository, server.project.path].filter(Boolean).join(' / ');
   const folder = server.cwd ? folderName(server.cwd) : '';
   return folder && folder !== '/' ? folder : server.name;
 };
+
+/** The branch to show beside the title: only where it tells checkouts of one repository apart. */
+export const serverBranch = (server: Server): string | null => {
+  const { project } = server;
+  return project && (project.is_worktree || !project.is_default_branch) ? project.branch : null;
+};
+
+/** The title and that branch in one text, for a sentence that names the server away from its row. */
+export const serverLabel = (server: Server): string => [serverTitle(server), serverBranch(server)].filter(Boolean).join(' · ');

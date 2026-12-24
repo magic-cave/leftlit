@@ -1,12 +1,13 @@
 import { Icon } from '@astryxdesign/core/Icon';
 import { useState } from 'react';
-import { folderName, formatBytes } from './format';
+import { folderName, formatBytes, serverLabel } from './format';
 import { useLocale, useTranslate } from './i18n';
 import { INLINE_PORT_LIMIT, Line, Ports, SmallButton } from './PopoverLine';
 import type { DuplicateGroup } from './protocol/DuplicateGroup';
 import type { Snapshot } from './protocol/Snapshot';
 import type { SweepSelection } from './protocol/SweepSelection';
 import { ServerLine } from './ServerLine';
+import { ServerName } from './ServerName';
 import { StatusDot } from './StatusDot';
 import { TunnelLines } from './TunnelLine';
 
@@ -38,7 +39,11 @@ export const DuplicateLine = ({
       title={
         <>
           <StatusDot tone="duplicate" />
-          <span className="ll-row-name ll-truncate">{folderName(group.cwd)}</span>
+          {newest ? (
+            <ServerName server={newest} className="ll-row-name" tooltip={serverLabel(newest)} />
+          ) : (
+            <span className="ll-row-name ll-truncate">{folderName(group.cwd)}</span>
+          )}
           <span className="ll-tag">{t('duplicateCount', { count: group.pids.length })}</span>
           <Icon icon={isOpen ? 'chevronDown' : 'chevronRight'} size="xsm" color="secondary" />
         </>

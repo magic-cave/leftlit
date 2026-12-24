@@ -17,6 +17,7 @@ use sysinfo::{
 };
 
 use crate::presets::PresetSupervisor;
+use crate::project::BackgroundProjects;
 
 pub use library::LibraryListeners;
 pub use procfs::ProcListeners;
@@ -52,6 +53,7 @@ pub struct Sampler {
     system: System,
     listeners: Box<dyn ListenerSource>,
     presets: Arc<PresetSupervisor>,
+    projects: BackgroundProjects,
     home: String,
     current_uid: u32,
 }
@@ -76,6 +78,7 @@ impl Sampler {
             system,
             listeners,
             presets,
+            projects: BackgroundProjects::new(&home),
             home,
             current_uid,
         })
@@ -120,15 +123,30 @@ impl Sampler {
         );
     }
 
-    fn process_samples(&self, sockets: &[ListenerSocket]) -> Vec<ProcessSample> {
+    fn process_samples(&mut self, sockets: &[ListenerSocket]) -> Vec<ProcessSample> {
         let listener_pids: HashSet<u32> = sockets.iter().map(|socket| socket.pid).collect();
-        whole_processes(&self.system)
+        let mut processes: Vec<ProcessSample> = whole_processes(&self.system)
             .map(|process| process_sample(process, listener_pids.contains(&process.pid().as_u32())))
-            .collect()
+            .collect();
+        let listener_folders: HashSet<String> = processes
+            .iter()
+            .filter(|process| listener_pids.contains(&process.pid))
+            .filter_map(|process| process.cwd.clone())
+            .collect();
+        let projects = self.projects.read(listener_folders);
+        for process in &mut processes {
+            process.project = process
+                .cwd
+                .as_ref()
+                .and_then(|cwd| projects.get(cwd))
+                .cloned();
+        }
+        processes
     }
 }
 
 /// Owner, working folder and command line are read only for listeners; see `refresh_processes`.
+/// The project is filled in afterwards, once for each working folder.
 fn process_sample(process: &Process, is_listener: bool) -> ProcessSample {
     ProcessSample {
         pid: process.pid().as_u32(),
@@ -138,6 +156,7 @@ fn process_sample(process: &Process, is_listener: bool) -> ProcessSample {
         cpu_percent: process.cpu_usage(),
         started_at: process.start_time(),
         cwd: process.cwd().map(|cwd| cwd.to_string_lossy().into_owned()),
+        project: None,
         command_line: join_command(process.cmd()),
         program_name: program_name(process.cmd()),
         name: process.name().to_string_lossy().into_owned(),

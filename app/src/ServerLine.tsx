@@ -3,13 +3,14 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { useToast } from '@astryxdesign/core/Toast';
 import { useState } from 'react';
 import { stopServer } from './agent';
-import { formatBytes, formatUptime, serverTitle, shortenPath, uptimeSeconds } from './format';
+import { formatBytes, formatUptime, serverLabel, shortenPath, uptimeSeconds } from './format';
 import { useScopedHost } from './hostScope';
 import { useLocale, useTranslate } from './i18n';
 import { AllPorts, Line, LineDetail, Ports, SmallButton } from './PopoverLine';
 import type { Server } from './protocol/Server';
 import type { Snapshot } from './protocol/Snapshot';
 import { describeFailure } from './requestFailure';
+import { ServerName } from './ServerName';
 import { StatusDot } from './StatusDot';
 import { LocalhostButtons, TunnelLines } from './TunnelLine';
 
@@ -22,11 +23,12 @@ export const ServerLine = ({ server, snapshot, groupMember }: { server: Server; 
   const showToast = useToast();
   const host = useScopedHost();
   const [isOpen, setIsOpen] = useState(false);
-  const title = serverTitle(server);
+  const label = serverLabel(server);
   const uptime = formatUptime(t, uptimeSeconds(server, snapshot.sampled_at_ms));
   const isStoppable = server.role === 'leftover' && server.is_stoppable;
   const facts = [
     server.cwd && shortenPath(server.cwd, snapshot.home),
+    server.project?.branch,
     t('detailPid', { pid: server.pid }),
     t('detailCpu', { cpu: server.cpu_percent.toFixed(1) }),
     uptime,
@@ -43,7 +45,7 @@ export const ServerLine = ({ server, snapshot, groupMember }: { server: Server; 
   };
 
   const stop = async () => {
-    const params = { project: title, pid: server.pid };
+    const params = { project: label, pid: server.pid };
     try {
       const stopped = await stopServer(host.id, server.pid, server.started_at);
       showToast({ body: t(stopped.outcome === 'killed' ? 'stopKilled' : 'stopTerminated', params), uniqueID: `stop-${server.pid}` });
@@ -66,7 +68,7 @@ export const ServerLine = ({ server, snapshot, groupMember }: { server: Server; 
         ) : (
           <>
             <StatusDot tone={server.role === 'hidden' ? 'hidden' : 'leftover'} />
-            <span className="ll-row-name ll-truncate">{title}</span>
+            <ServerName server={server} className="ll-row-name" tooltip={label} />
           </>
         )
       }

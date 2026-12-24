@@ -5,6 +5,7 @@ use std::error::Error;
 use std::net::SocketAddr;
 
 use crate::preset::PresetDefinition;
+use crate::protocol::Project;
 
 /// One TCP socket in the LISTEN state and the process that owns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +48,8 @@ pub struct ProcessSample {
     pub started_at: u64,
     /// `None` when the Agent may not read it, as for other users' processes.
     pub cwd: Option<String>,
+    /// Read for listeners only; `None` when `cwd` is in no repository the Agent can read.
+    pub project: Option<Project>,
     pub command_line: String,
     /// The file name of the first command-line argument: the program the process was started
     /// as, which outlives an executable renamed to a version number. `None` when the command
