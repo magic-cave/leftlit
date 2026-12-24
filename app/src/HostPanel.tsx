@@ -134,7 +134,7 @@ const HostServers = ({
     <>
       {snapshot.presets.length > 0 && <GroupLabel title={t('presets')} count={snapshot.presets.length} />}
       {snapshot.presets.map((preset) => (
-        <PresetLine key={preset.definition.name} preset={preset} home={snapshot.home} />
+        <PresetLine key={preset.definition.name} preset={preset} snapshot={snapshot} />
       ))}
       {leftoverCount > 0 && <GroupLabel title={t('leftoverServers')} count={leftoverCount} />}
       {/* Keyed by the oldest member: a folder can hold several groups, and a new copy keeps the row open. */}

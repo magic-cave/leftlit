@@ -1,17 +1,19 @@
 import type { Translate } from './i18n';
-import type { PresetState } from './protocol/PresetState';
+import { findPortShift, formatPorts } from './presetPorts.ts';
+import type { PresetView } from './protocol/PresetView';
+import type { Snapshot } from './protocol/Snapshot';
 import './shared.css';
 
-export type DotTone = 'on' | 'starting' | 'failed' | 'off' | 'leftover' | 'duplicate' | 'hidden';
+export type DotTone = 'on' | 'starting' | 'shifted' | 'failed' | 'off' | 'leftover' | 'duplicate' | 'hidden';
 
 export const StatusDot = ({ tone }: { tone: DotTone }) => <i className="ll-dot" data-tone={tone} aria-hidden />;
 
-export const presetTone = (state: PresetState): DotTone => {
-  switch (state.state) {
+export const presetTone = (preset: PresetView, snapshot: Snapshot): DotTone => {
+  switch (preset.state.state) {
     case 'running':
       return 'on';
     case 'starting':
-      return 'starting';
+      return findPortShift(preset, snapshot) ? 'shifted' : 'starting';
     case 'exited':
       return 'failed';
     case 'stopped':
@@ -20,10 +22,15 @@ export const presetTone = (state: PresetState): DotTone => {
 };
 
 /** Only the in-between and failed states, since the dot and the switch already say on or off. */
-export const presetStateNote = (t: Translate, state: PresetState): string | null => {
+export const presetStateNote = (t: Translate, preset: PresetView, snapshot: Snapshot): string | null => {
+  const { state } = preset;
   switch (state.state) {
-    case 'starting':
-      return t('presetStateStarting');
+    case 'starting': {
+      const shift = findPortShift(preset, snapshot);
+      return shift
+        ? t('presetStateShifted', { expected: formatPorts(shift.expected), actual: formatPorts(shift.actual) })
+        : t('presetStateStarting');
+    }
     case 'exited':
       return state.code === null ? t('presetStateExitedUnknown') : t('presetStateExited', { code: state.code });
     case 'running':
@@ -33,5 +40,5 @@ export const presetStateNote = (t: Translate, state: PresetState): string | null
 };
 
 /** Every state spelled out, where no switch stands next to the dot. */
-export const presetStateLabel = (t: Translate, state: PresetState): string =>
-  presetStateNote(t, state) ?? t(state.state === 'running' ? 'presetStateRunning' : 'presetStateStopped');
+export const presetStateLabel = (t: Translate, preset: PresetView, snapshot: Snapshot): string =>
+  presetStateNote(t, preset, snapshot) ?? t(preset.state.state === 'running' ? 'presetStateRunning' : 'presetStateStopped');

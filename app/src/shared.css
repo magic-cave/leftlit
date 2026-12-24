@@ -12,15 +12,19 @@
 .ll-dot[data-tone='failed'] { background: var(--color-error); }
 .ll-dot[data-tone='off'] { background: none; border: 1.5px solid var(--color-text-disabled); }
 .ll-dot[data-tone='leftover'] { background: var(--color-accent); }
-.ll-dot[data-tone='duplicate'] { background: var(--color-warning); }
+.ll-dot[data-tone='duplicate'], .ll-dot[data-tone='shifted'] { background: var(--color-warning); }
 
 /* A short state or count written next to a name. */
 .ll-tag { flex: 0 0 auto; font-size: 11px; font-weight: 400; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
 .ll-tag[data-tone='failed'] { color: var(--color-text-error); }
+/* A shifted Preset's tag is long: the name beside it gives way first, but keeps enough to be told apart. */
+:is(.ll-row-main, .ll-rail-preset) > .ll-tag[data-tone='shifted'] { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.ll-row-main, .ll-rail-preset) > .ll-truncate:has(+ .ll-tag[data-tone='shifted']) { flex-shrink: 9999; min-inline-size: 48px; }
 
 /* A small bordered button for actions inside a dense row, where Astryx's smallest button does not fit. */
-.ll-btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; block-size: 22px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: var(--radius-inner); font-size: 11px; font-weight: 500; color: var(--color-text-primary); white-space: nowrap; }
+.ll-btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; max-inline-size: 100%; block-size: 22px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: var(--radius-inner); font-size: 11px; font-weight: 500; color: var(--color-text-primary); white-space: nowrap; }
 .ll-btn:hover { background: var(--color-overlay-hover); }
+.ll-btn:disabled { cursor: default; background: none; color: var(--color-text-disabled); }
 .ll-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 
 /* Every window's head row: the same height and arrangement, so the four windows read as one app. */

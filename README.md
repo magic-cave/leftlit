@@ -44,7 +44,7 @@ Requirements: macOS, [rustup](https://rustup.rs) (the toolchain version is pinne
 
 ```sh
 cd app && pnpm install && cd ..
-just check          # core and Agent: fmt, clippy, tests; UI typecheck
+just check          # core and Agent: fmt, clippy, tests; UI typecheck and tests
 just check-app      # menu bar app crate
 just bundle-debug   # builds target/debug/bundle/macos/Leftlit.app
 ```

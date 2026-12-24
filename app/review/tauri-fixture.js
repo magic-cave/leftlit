@@ -3,8 +3,11 @@
 //
 // The window comes from the URL: `/` popover, `/?window=table`, `/?window=settings`,
 // `/?window=log&host=n97&preset=web-console`. `&locale=en` switches the language (default ko).
-// Review cases: `&hosts=1` keeps only this Mac; `&conflict=<preset>` makes starting that Preset
-// answer with a port conflict until it is started anyway.
+// Review cases: `&hosts=1` keeps only this Mac; `&conflict=<preset>` puts another server on that
+// Preset's expected ports, so starting it answers with a port conflict; `&shifted=<preset>` shows it
+// running on other ports than expected. `&blocker=` says who holds the expected ports in both cases:
+// `leftover` (default), `hidden` (Leftlit does not stop it), `preset` (another running Preset of the
+// Host) or `none` (free again). Stopping, starting and saving Presets change what the windows show.
 (() => {
   const MEGABYTE = 1024 * 1024;
   const SAMPLED_AT_MS = Date.now();
@@ -19,7 +22,9 @@
   const locale = query.get('locale') === 'en' ? 'en-US' : 'ko-KR';
   const hostLimit = Number(query.get('hosts')) || Infinity;
   const conflictPreset = query.get('conflict');
-  const KEPT_QUERY_KEYS = ['locale', 'hosts', 'conflict'];
+  const shiftedPreset = query.get('shifted');
+  const blockerKind = query.get('blocker') ?? 'leftover';
+  const KEPT_QUERY_KEYS = ['locale', 'hosts', 'conflict', 'shifted', 'blocker'];
 
   const server = ({ pid, ports, megabytes, cpu, ageSeconds, cwd, commandLine, name, role = 'leftover', preset = null, isStoppable = true }) => ({
     pid,
@@ -144,15 +149,124 @@
   ];
   const hosts = allHosts.slice(0, hostLimit);
 
-  const conflictingProcess = { port: 0, pid: 70412, name: 'node' };
+  const BLOCKER_PID = 40877;
+  let nextRunPid = 60001;
+
+  const findPreset = (current, name) => current.presets.find((each) => each.definition.name === name);
+
+  /** The same Host after its servers or Presets changed: groups and totals follow. */
+  const rebuild = (current, { servers = current.servers, presets = current.presets }) => {
+    const pids = new Set(servers.map((each) => each.pid));
+    const duplicateGroups = current.duplicate_groups
+      .map((group) => ({ cwd: group.cwd, pids: group.pids.filter((pid) => pids.has(pid)) }))
+      .filter((group) => group.pids.length > 1);
+    return snapshot({ home: current.home, servers, presets, duplicateGroups });
+  };
+
+  const withPreset = (current, name, change) =>
+    current.presets.map((each) => (each.definition.name === name ? { ...each, ...change } : each));
+
+  const withoutRun = (current, name) =>
+    rebuild(current, {
+      servers: current.servers.filter((each) => each.preset !== name),
+      presets: withPreset(current, name, { state: { state: 'stopped' }, pid: null, ports: [], memory_bytes: 0 }),
+    });
+
+  /** Runs the Preset; each expected port someone else holds moves up to the next free one, as Vite does. */
+  const withRun = (current, name, ageSeconds) => {
+    const { definition } = findPreset(current, name);
+    const usedPorts = new Set(current.servers.flatMap((each) => each.ports));
+    const ports = definition.ports.map((expectedPort) => {
+      let port = expectedPort;
+      while (usedPorts.has(port)) port += 1;
+      usedPorts.add(port);
+      return port;
+    });
+    const run = server({ pid: nextRunPid++, ports, megabytes: 236, cpu: 1.1, ageSeconds, cwd: definition.cwd.replace('~', current.home), commandLine: definition.command, name: 'node', role: 'preset', preset: name });
+    const state = { state: definition.ports.every((port) => ports.includes(port)) ? 'running' : 'starting' };
+    return rebuild(current, {
+      servers: [...current.servers, run],
+      presets: withPreset(current, name, { state, pid: run.pid, ports, memory_bytes: run.memory_bytes }),
+    });
+  };
+
+  /** Puts the `&blocker=` kind of server on the Preset's expected ports. */
+  const withBlocker = (current, name, kind) => {
+    const { ports } = findPreset(current, name).definition;
+    const cwd = `${current.home}/dev/landing-page`;
+    const blocker = { pid: BLOCKER_PID, ports, megabytes: 334, cpu: 0.0, ageSeconds: 3 * HOUR + 12 * MINUTE, cwd };
+    if (kind === 'hidden') return rebuild(current, { servers: [...current.servers, server({ ...blocker, commandLine: 'codex app-server', name: 'codex', role: 'hidden' })] });
+    if (kind === 'preset') {
+      const owner = current.presets.find((each) => each.pid !== null && each.definition.name !== name);
+      if (!owner) throw new Error(`&blocker=preset needs another running Preset beside ${name}`);
+      const ownerName = owner.definition.name;
+      return rebuild(current, {
+        servers: [...current.servers, server({ ...blocker, commandLine: owner.definition.command, name: 'node', role: 'preset', preset: ownerName })],
+        presets: withPreset(current, ownerName, { ports: [...owner.ports, ...ports] }),
+      });
+    }
+    return rebuild(current, { servers: [...current.servers, server({ ...blocker, commandLine: 'node node_modules/vite/bin/vite.js', name: 'node' })] });
+  };
+
+  const withoutServer = (current, pid) => rebuild(current, { servers: current.servers.filter((each) => each.pid !== pid) });
+
+  const withConflict = (current, name) => (blockerKind === 'none' ? current : withBlocker(withoutRun(current, name), name, blockerKind));
+
+  const withShift = (current, name) => {
+    const isFreeAgain = blockerKind === 'none';
+    const blocked = withBlocker(withoutRun(current, name), name, isFreeAgain ? 'leftover' : blockerKind);
+    const shifted = withRun(blocked, name, 21 * MINUTE);
+    return isFreeAgain ? withoutServer(shifted, BLOCKER_PID) : shifted;
+  };
+
+  for (const [name, applyCase] of [[conflictPreset, withConflict], [shiftedPreset, withShift]]) {
+    for (const { view } of hosts) {
+      if (view.status === 'connected' && findPreset(view.snapshot, name)) view.snapshot = applyCase(view.snapshot, name);
+    }
+  }
+
+  /** Like the Agent, a change is already in the Host view when its answer arrives. */
+  const changeHost = (hostId, change) => {
+    const { view } = hosts.find((each) => each.id === hostId);
+    view.snapshot = change(view.snapshot);
+    window.leftlitFixture.emitHosts();
+  };
+
   const startPreset = ({ hostId, name, isPortConflictAccepted }) => {
-    const expectedPorts = findSnapshot(hostId)?.presets.find((each) => each.definition.name === name)?.definition.ports ?? [];
-    const isConflicting = name === conflictPreset && !isPortConflictAccepted;
-    return {
-      name,
-      is_started: !isConflicting,
-      port_conflicts: isConflicting ? expectedPorts.map((port) => ({ ...conflictingProcess, port })) : [],
+    const current = findSnapshot(hostId);
+    const expectedPorts = findPreset(current, name).definition.ports;
+    const conflicts = current.servers
+      .filter((each) => each.preset !== name)
+      .flatMap((each) => each.ports.filter((port) => expectedPorts.includes(port)).map((port) => ({ port, pid: each.pid, name: each.name })));
+    const isStarted = conflicts.length === 0 || isPortConflictAccepted;
+    if (isStarted) changeHost(hostId, (latest) => withRun(latest, name, 0));
+    return { name, is_started: isStarted, port_conflicts: conflicts };
+  };
+
+  const stopPreset = ({ hostId, name }) => {
+    changeHost(hostId, (current) => withoutRun(current, name));
+    return { name, outcome: 'terminated' };
+  };
+
+  const restartPreset = (request) => {
+    stopPreset(request);
+    return startPreset(request);
+  };
+
+  const stopServer = ({ hostId, pid }) => {
+    changeHost(hostId, (current) => withoutServer(current, pid));
+    return { pid, outcome: 'terminated' };
+  };
+
+  const savePreset = ({ hostId, originalName, definition }) => {
+    const added = { definition, is_defined: true, ports: [], state: { state: 'stopped' }, pid: null, memory_bytes: 0 };
+    const edit = (each) => {
+      if (each.definition.name !== originalName) return each;
+      const isRunning = definition.ports.every((port) => each.ports.includes(port));
+      return { ...each, definition, state: each.pid === null ? each.state : { state: isRunning ? 'running' : 'starting' } };
     };
+    changeHost(hostId, (current) => rebuild(current, { presets: originalName === null ? [...current.presets, added] : current.presets.map(edit) }));
+    return null;
   };
 
   const LOG_LINES = [
@@ -210,16 +324,17 @@
   };
 
   const commands = {
-    hosts_view: () => hosts,
+    hosts_view: () => structuredClone(hosts),
     system_locale: () => locale,
     login_item_enabled: () => true,
     follow_log: ({ onEvent }) => void setTimeout(() => sendLog(onEvent), 0),
     plan_sweep: planSweep,
     sweep: ({ targets }) => ({ stopped: targets.map(({ pid }) => ({ pid, outcome: 'terminated' })), failed: [] }),
-    stop_server: ({ pid }) => ({ pid, outcome: 'terminated' }),
+    stop_server: stopServer,
     start_preset: startPreset,
-    restart_preset: startPreset,
-    stop_preset: ({ name }) => ({ name, outcome: 'terminated' }),
+    restart_preset: restartPreset,
+    stop_preset: stopPreset,
+    save_preset: savePreset,
     open_table_window: () => openWindow({ window: 'table' }),
     open_settings_window: () => openWindow({ window: 'settings' }),
     open_log_window: ({ hostId, name }) => openWindow({ window: 'log', host: hostId, preset: name }),

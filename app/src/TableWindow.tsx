@@ -228,13 +228,14 @@ const HostRail = ({
           <section key={host.id}>
             <h2 className="ll-rail-label">{connected.length > 1 ? t('presetsOnHost', { host: name }) : t('presets')}</h2>
             {snapshot.presets.map((preset) => {
-              const note = presetStateNote(t, preset.state);
+              const note = presetStateNote(t, preset, snapshot);
+              const tone = presetTone(preset, snapshot);
               return (
                 <div key={preset.definition.name} className="ll-rail-preset" title={shortenPath(preset.definition.cwd, snapshot.home)}>
-                  <StatusDot tone={presetTone(preset.state)} />
+                  <StatusDot tone={tone} />
                   <span className="ll-truncate">{preset.definition.name}</span>
                   {note && (
-                    <span className="ll-tag" data-tone={presetTone(preset.state)}>
+                    <span className="ll-tag" data-tone={tone} title={note}>
                       {note}
                     </span>
                   )}

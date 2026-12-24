@@ -94,9 +94,9 @@ export const Ports = ({
   );
 };
 
-export const SmallButton = ({ label, onClick }: { label: string; onClick: () => void }) => (
-  <button type="button" className="ll-btn" onClick={onClick}>
-    {label}
+export const SmallButton = ({ label, onClick, isDisabled = false }: { label: string; onClick: () => void; isDisabled?: boolean }) => (
+  <button type="button" className="ll-btn" onClick={onClick} disabled={isDisabled}>
+    <span className="ll-truncate">{label}</span>
   </button>
 );
 

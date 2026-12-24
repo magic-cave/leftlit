@@ -35,7 +35,8 @@ export const LogWindow = ({ hostId, presetName }: { hostId: string; presetName: 
   const [attempt, setAttempt] = useState(0);
   const { segments, status } = useLogFollow({ hostId, presetName, attempt });
   const scrollRef = useStickToBottom(segments);
-  const preset = view?.status === 'connected' ? view.snapshot.presets.find((each) => each.definition.name === presetName) : undefined;
+  const snapshot = view?.status === 'connected' ? view.snapshot : undefined;
+  const preset = snapshot?.presets.find((each) => each.definition.name === presetName);
   const retry = () => setAttempt((current) => current + 1);
 
   return (
@@ -43,10 +44,11 @@ export const LogWindow = ({ hostId, presetName }: { hostId: string; presetName: 
       <TitleBar
         title={presetName}
         meta={
+          snapshot &&
           preset && (
-            <span className="ll-log-state" data-tone={presetTone(preset.state)}>
-              <StatusDot tone={presetTone(preset.state)} />
-              {presetStateLabel(t, preset.state)}
+            <span className="ll-log-state" data-tone={presetTone(preset, snapshot)}>
+              <StatusDot tone={presetTone(preset, snapshot)} />
+              {presetStateLabel(t, preset, snapshot)}
             </span>
           )
         }

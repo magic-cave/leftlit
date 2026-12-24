@@ -8,6 +8,7 @@
     "review": "vite --config vite.review.config.ts",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.mjs\"",
     "stage-agent": "bash ../scripts/stage-agent.sh",
     "tauri": "tauri"
   },

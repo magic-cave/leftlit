@@ -1,11 +1,11 @@
 default: check
 
-# Format, lint and test the core and the Agent, then typecheck the UI.
+# Format, lint and test the core and the Agent, then typecheck and test the UI.
 check:
     cargo fmt --all --check
     cargo clippy --all-targets -- -D warnings
     cargo test
-    cd app && pnpm typecheck
+    cd app && pnpm typecheck && pnpm test
 
 # Lint and test the menu bar app crate; it needs the Agent staged as its sidecar.
 check-app: (stage-agent "debug")
