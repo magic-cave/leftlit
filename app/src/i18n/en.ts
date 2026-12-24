@@ -132,6 +132,7 @@ export const en = {
   presetStateExitedUnknown: 'Exited',
   presetStateRunning: 'Running',
   presetStateShifted: '{actual}, not {expected}',
+  presetStateShiftedNote: 'not {expected}',
   presetStateStarting: 'Starting',
   presetStateStopped: 'Stopped',
   presetStopAndStart: 'Stop {name} and start',

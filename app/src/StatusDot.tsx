@@ -28,7 +28,7 @@ export const presetStateNote = (t: Translate, preset: PresetView, snapshot: Snap
     case 'starting': {
       const shift = findPortShift(preset, snapshot);
       return shift
-        ? t('presetStateShifted', { expected: formatPorts(shift.expected), actual: formatPorts(shift.actual) })
+        ? t('presetStateShiftedNote', { expected: formatPorts(shift.expected) })
         : t('presetStateStarting');
     }
     case 'exited':
@@ -40,5 +40,12 @@ export const presetStateNote = (t: Translate, preset: PresetView, snapshot: Snap
 };
 
 /** Every state spelled out, where no switch stands next to the dot. */
-export const presetStateLabel = (t: Translate, preset: PresetView, snapshot: Snapshot): string =>
-  presetStateNote(t, preset, snapshot) ?? t(preset.state.state === 'running' ? 'presetStateRunning' : 'presetStateStopped');
+export const presetStateLabel = (t: Translate, preset: PresetView, snapshot: Snapshot): string => {
+  const shift = preset.state.state === 'starting' ? findPortShift(preset, snapshot) : null;
+  if (shift) {
+    return t('presetStateShifted', { expected: formatPorts(shift.expected), actual: formatPorts(shift.actual) });
+  }
+  return (
+    presetStateNote(t, preset, snapshot) ?? t(preset.state.state === 'running' ? 'presetStateRunning' : 'presetStateStopped')
+  );
+};

@@ -134,6 +134,7 @@ export const ko: Messages = {
   presetStateExitedUnknown: '종료됨',
   presetStateRunning: '켜짐',
   presetStateShifted: '{expected} 대신 {actual}',
+  presetStateShiftedNote: '{expected} 대신',
   presetStateStarting: '켜는 중',
   presetStateStopped: '꺼짐',
   presetStopAndStart: '{name} 끄고 켜기',
