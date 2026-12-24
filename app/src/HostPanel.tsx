@@ -137,8 +137,9 @@ const HostServers = ({
         <PresetLine key={preset.definition.name} preset={preset} home={snapshot.home} />
       ))}
       {leftoverCount > 0 && <GroupLabel title={t('leftoverServers')} count={leftoverCount} />}
+      {/* Keyed by the oldest member: a folder can hold several groups, and a new copy keeps the row open. */}
       {groups.map((group) => (
-        <DuplicateLine key={group.cwd} group={group} snapshot={snapshot} onSweep={onSweep} />
+        <DuplicateLine key={group.pids.at(-1)} group={group} snapshot={snapshot} onSweep={onSweep} />
       ))}
       {loneLeftovers.map((server) => (
         <ServerLine key={server.pid} server={server} snapshot={snapshot} />

@@ -6,7 +6,7 @@ use ts_rs::TS;
 use crate::preset::PresetDefinition;
 
 /// Bumped on any change an older peer cannot read.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -48,9 +48,9 @@ pub enum Request {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export)]
 pub enum SweepSelection {
-    /// Every member of each Duplicate group but its newest; only the group started from `cwd`
-    /// when it is set.
-    KeepNewest { cwd: Option<String> },
+    /// Every member of each Duplicate group but its newest; only those among `pids`, the members
+    /// of the group the user saw, when it is set.
+    KeepNewest { pids: Option<Vec<u32>> },
     /// The Leftovers the user checked, with the start times the user saw.
     Checked { targets: Vec<StopRequest> },
 }
@@ -263,6 +263,9 @@ pub struct PortConflict {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SweepPlan {
+    /// When the targets were sampled, by the Host's clock.
+    #[ts(type = "number")]
+    pub sampled_at_ms: u64,
     /// Never a Preset's server, another user's process, or the Agent or its ancestors.
     pub targets: Vec<Server>,
     #[ts(type = "number")]
@@ -290,7 +293,8 @@ pub struct PresetStopped {
     pub outcome: StopOutcome,
 }
 
-/// Leftovers on one Host started from the same working folder.
+/// Leftovers on one Host started from the same working folder by the same command, whatever port
+/// each was given. One folder can hold several groups.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DuplicateGroup {
@@ -414,7 +418,7 @@ mod tests {
 
         assert_eq!(
             line,
-            "{\"id\":7,\"method\":\"hello\",\"params\":{\"client_version\":\"0.1.0\",\"protocol_version\":6}}\n"
+            "{\"id\":7,\"method\":\"hello\",\"params\":{\"client_version\":\"0.1.0\",\"protocol_version\":7}}\n"
         );
         assert_eq!(decode_line::<ClientMessage>(&line).unwrap(), message);
     }

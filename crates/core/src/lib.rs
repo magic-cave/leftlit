@@ -5,4 +5,5 @@ pub mod observation;
 pub mod paths;
 pub mod preset;
 pub mod protocol;
+pub mod server_command;
 pub mod sweep;

@@ -54,7 +54,7 @@ export const DuplicateLine = ({
               {t('duplicateGroupWaste', { count: olderCount, memory: formatBytes(locale, group.redundant_memory_bytes) })}
             </span>
             <span className="ll-spacer" />
-            <SmallButton label={t('sweepKeepNewest')} onClick={() => onSweep({ kind: 'keep_newest', cwd: group.cwd })} />
+            <SmallButton label={t('sweepKeepNewest')} onClick={() => onSweep({ kind: 'keep_newest', pids: group.pids })} />
           </div>
         </>
       }

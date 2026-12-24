@@ -3,6 +3,10 @@ import type { Server } from "./Server";
 
 export type SweepPlan = { 
 /**
+ * When the targets were sampled, by the Host's clock.
+ */
+sampled_at_ms: number, 
+/**
  * Never a Preset's server, another user's process, or the Agent or its ancestors.
  */
 targets: Array<Server>, freed_memory_bytes: number, };

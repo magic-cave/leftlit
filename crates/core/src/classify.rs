@@ -6,6 +6,7 @@ use crate::observation::{HostSample, PresetRun, PresetSample, ProcessSample};
 use crate::protocol::{
     DuplicateGroup, MemorySummary, PresetState, PresetView, Server, ServerRole, Snapshot,
 };
+use crate::server_command::comparable_command;
 
 /// macOS apps and system services run with `/` as their working folder; dev servers do not.
 const SYSTEM_CWD: &str = "/";
@@ -304,20 +305,41 @@ fn find_duplicate_groups(servers: &[Server]) -> Vec<DuplicateGroup> {
     }
     by_cwd
         .into_iter()
-        .filter(|(_, members)| members.len() >= 2)
-        .map(|(cwd, mut members)| {
-            members.sort_by_key(|server| std::cmp::Reverse((server.started_at, server.pid)));
-            DuplicateGroup {
-                cwd: cwd.to_string(),
-                pids: members.iter().map(|server| server.pid).collect(),
-                redundant_memory_bytes: members
-                    .iter()
-                    .skip(1)
-                    .map(|server| server.memory_bytes)
-                    .sum(),
-            }
+        .flat_map(|(cwd, leftovers)| {
+            split_by_command(cwd, &leftovers)
+                .into_iter()
+                .filter(|members| members.len() >= 2)
+                .map(move |members| describe_duplicate_group(cwd, members))
         })
         .collect()
+}
+
+/// A Leftover whose command cannot be compared is left out, so it is never taken for a duplicate.
+fn split_by_command<'a>(cwd: &str, leftovers: &[&'a Server]) -> Vec<Vec<&'a Server>> {
+    let folder_ports: BTreeSet<u16> = leftovers
+        .iter()
+        .flat_map(|server| server.ports.iter().copied())
+        .collect();
+    let mut by_command: BTreeMap<Vec<String>, Vec<&Server>> = BTreeMap::new();
+    for &server in leftovers {
+        if let Some(command) = comparable_command(&server.command_line, cwd, &folder_ports) {
+            by_command.entry(command).or_default().push(server);
+        }
+    }
+    by_command.into_values().collect()
+}
+
+fn describe_duplicate_group(cwd: &str, mut members: Vec<&Server>) -> DuplicateGroup {
+    members.sort_by_key(|server| std::cmp::Reverse((server.started_at, server.pid)));
+    DuplicateGroup {
+        cwd: cwd.to_string(),
+        pids: members.iter().map(|server| server.pid).collect(),
+        redundant_memory_bytes: members
+            .iter()
+            .skip(1)
+            .map(|server| server.memory_bytes)
+            .sum(),
+    }
 }
 
 fn summarize(
@@ -364,7 +386,7 @@ mod tests {
             cpu_percent: 1.0,
             started_at: 1_000 + u64::from(pid),
             cwd: Some(cwd.to_string()),
-            command_line: format!("node vite --pid {pid}"),
+            command_line: "node ./node_modules/.bin/vite".to_string(),
             program_name: Some("node".to_string()),
             name: "node".to_string(),
             process_group: None,
@@ -868,6 +890,97 @@ mod tests {
             assert_eq!(group.cwd, PROJECT);
             assert_eq!(group.pids, vec![12, 11, 10]);
             assert_eq!(group.redundant_memory_bytes, 200 * MIB);
+        }
+
+        fn running(pid: u32, command_line: &str) -> ProcessSample {
+            let mut process = process(pid, 1, PROJECT);
+            process.command_line = command_line.to_string();
+            process
+        }
+
+        fn grouped_pids(snapshot: &Snapshot) -> Vec<Vec<u32>> {
+            snapshot
+                .duplicate_groups
+                .iter()
+                .map(|group| group.pids.clone())
+                .collect()
+        }
+
+        #[test]
+        fn keeps_different_servers_of_one_folder_apart() {
+            let snapshot = build_snapshot(&sample(
+                vec![
+                    running(10, "node ./node_modules/.bin/vite"),
+                    running(11, "node ./node_modules/.bin/tsx server"),
+                    running(12, "node ./node_modules/.bin/storybook dev"),
+                ],
+                vec![listen(10, 5173), listen(11, 3000), listen(12, 6006)],
+            ));
+
+            assert!(snapshot.duplicate_groups.is_empty());
+            assert_eq!(snapshot.summary.duplicate_bytes, 0);
+            assert_eq!(snapshot.summary.leftover_bytes, 300 * MIB);
+        }
+
+        #[test]
+        fn groups_copies_of_one_command_given_different_ports_and_paths() {
+            let snapshot = build_snapshot(&sample(
+                vec![
+                    running(10, "node ./node_modules/.bin/vite --port 5173"),
+                    running(11, "node /abs/vite/bin/vite.js --port=5174"),
+                    running(12, "node ./node_modules/.bin/vite"),
+                ],
+                vec![listen(10, 5173), listen(11, 5174), listen(12, 5175)],
+            ));
+
+            assert_eq!(grouped_pids(&snapshot), vec![vec![12, 11, 10]]);
+        }
+
+        /// The second and third were given a taken port and moved on to the next free one.
+        #[test]
+        fn groups_copies_given_one_positional_port_but_pushed_to_others() {
+            let snapshot = build_snapshot(&sample(
+                vec![
+                    running(10, "node serve.js 8000"),
+                    running(11, "node serve.js 8000"),
+                    running(12, "node serve.js 8001"),
+                ],
+                vec![listen(10, 8000), listen(11, 8001), listen(12, 8002)],
+            ));
+
+            assert_eq!(grouped_pids(&snapshot), vec![vec![12, 11, 10]]);
+        }
+
+        #[test]
+        fn forms_one_group_per_command_in_one_folder() {
+            let snapshot = build_snapshot(&sample(
+                vec![
+                    running(10, "node ./node_modules/.bin/vite"),
+                    running(11, "node ./node_modules/.bin/tsx server"),
+                    running(12, "node ./node_modules/.bin/vite"),
+                    running(13, "node ./node_modules/.bin/tsx server"),
+                ],
+                vec![
+                    listen(10, 5173),
+                    listen(11, 3000),
+                    listen(12, 5174),
+                    listen(13, 3001),
+                ],
+            ));
+
+            let groups: BTreeSet<Vec<u32>> = grouped_pids(&snapshot).into_iter().collect();
+            assert_eq!(groups, BTreeSet::from([vec![12, 10], vec![13, 11]]));
+            assert_eq!(snapshot.summary.duplicate_bytes, 200 * MIB);
+        }
+
+        #[test]
+        fn never_groups_servers_whose_commands_are_unreadable() {
+            let snapshot = build_snapshot(&sample(
+                vec![running(10, ""), running(11, "")],
+                vec![listen(10, 5173), listen(11, 5174)],
+            ));
+
+            assert!(snapshot.duplicate_groups.is_empty());
         }
 
         #[test]

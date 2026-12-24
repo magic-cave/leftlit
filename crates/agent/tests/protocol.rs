@@ -328,6 +328,14 @@ impl ChildListener {
         Self::spawn(Command::new(std::env::current_exe().unwrap()), folder)
     }
 
+    /// A server started by another command: the test runner reads `argument` as one more filter
+    /// that matches no test, so only the command line differs.
+    fn start_with_argument_in(folder: &Path, argument: &str) -> Self {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.arg(argument);
+        Self::spawn(command, folder)
+    }
+
     /// A server that does not exit on SIGTERM. The shell's ignored disposition survives `exec`,
     /// so the helper keeps the shell's PID and ignores SIGTERM without unsafe code.
     fn start_ignoring_sigterm_in(folder: &Path) -> Self {
@@ -892,17 +900,19 @@ mod sweep {
                 .iter()
                 .any(|group| group.cwd == project_cwd && group.pids.len() == 3)
         });
-        let newest = snapshot
+        let group_pids = snapshot
             .duplicate_groups
             .iter()
             .find(|group| group.cwd == project_cwd)
             .unwrap()
-            .pids[0];
+            .pids
+            .clone();
+        let newest = group_pids[0];
 
         let planned = send(
             &mut stream,
             Request::SweepPlan(SweepSelection::KeepNewest {
-                cwd: Some(project_cwd.clone()),
+                pids: Some(group_pids),
             }),
         );
         let Reply::SweepPlanned(plan) = planned else {
@@ -937,6 +947,52 @@ mod sweep {
             let is_newest = helper.pid() == newest;
             assert_eq!(helper.has_exited_within(EXIT_TIMEOUT), !is_newest);
         }
+    }
+
+    #[test]
+    fn keeping_the_newest_of_one_group_leaves_the_folders_other_group_alone() {
+        let project = tempfile::tempdir().unwrap();
+        let project_path = std::fs::canonicalize(project.path()).unwrap();
+        let web: Vec<ChildListener> = (0..2)
+            .map(|_| ChildListener::start_with_argument_in(&project_path, "web"))
+            .collect();
+        let api: Vec<ChildListener> = (0..2)
+            .map(|_| ChildListener::start_with_argument_in(&project_path, "api"))
+            .collect();
+        let web_pids: BTreeSet<u32> = web.iter().map(ChildListener::pid).collect();
+        let api_pids: BTreeSet<u32> = api.iter().map(ChildListener::pid).collect();
+        let agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        let snapshot = wait_for_snapshot(&mut stream, |snapshot| {
+            web_pids
+                .union(&api_pids)
+                .all(|pid| snapshot.servers.iter().any(|server| server.pid == *pid))
+        });
+        let project_cwd = project_path.to_string_lossy();
+        let groups: Vec<&Vec<u32>> = snapshot
+            .duplicate_groups
+            .iter()
+            .filter(|group| group.cwd == project_cwd)
+            .map(|group| &group.pids)
+            .collect();
+
+        assert_eq!(groups.len(), 2, "{snapshot:#?}");
+        let web_group = groups
+            .into_iter()
+            .find(|pids| pids.iter().copied().collect::<BTreeSet<_>>() == web_pids)
+            .expect("a group of the web servers alone");
+        let planned = send(
+            &mut stream,
+            Request::SweepPlan(SweepSelection::KeepNewest {
+                pids: Some(web_group.clone()),
+            }),
+        );
+
+        let Reply::SweepPlanned(plan) = planned else {
+            panic!("expected a plan, got {planned:?}");
+        };
+        let target_pids: Vec<u32> = plan.targets.iter().map(|server| server.pid).collect();
+        assert_eq!(target_pids, vec![web_group[1]]);
     }
 
     #[test]

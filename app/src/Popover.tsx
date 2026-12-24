@@ -15,7 +15,7 @@ import { useSweep } from './SweepDialog';
 import { useHosts } from './useHosts';
 import './Popover.css';
 
-const KEEP_NEWEST_EVERYWHERE: SweepSelection = { kind: 'keep_newest', cwd: null };
+const KEEP_NEWEST_EVERYWHERE: SweepSelection = { kind: 'keep_newest', pids: null };
 
 /**
  * When the panel becomes key, WebKit focuses the first focusable element as if it were reached by Tab,

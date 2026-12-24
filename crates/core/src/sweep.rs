@@ -16,10 +16,9 @@ pub fn plan_sweep(snapshot: &Snapshot, selection: &SweepSelection) -> SweepPlan 
     let chosen: BTreeSet<u32> = match selection {
         // Goal: the copy left running is one the user can stop, so a group never loses all of
         // the user's own copies to a newer one the Agent may not touch.
-        SweepSelection::KeepNewest { cwd } => snapshot
+        SweepSelection::KeepNewest { pids } => snapshot
             .duplicate_groups
             .iter()
-            .filter(|group| cwd.as_ref().is_none_or(|cwd| &group.cwd == cwd))
             .flat_map(|group| {
                 group
                     .pids
@@ -28,6 +27,7 @@ pub fn plan_sweep(snapshot: &Snapshot, selection: &SweepSelection) -> SweepPlan 
                     .skip(1)
                     .copied()
             })
+            .filter(|pid| pids.as_ref().is_none_or(|pids| pids.contains(pid)))
             .collect(),
         // A checked process whose PID now belongs to a process with another start time is dropped.
         SweepSelection::Checked { targets } => targets
@@ -45,6 +45,7 @@ pub fn plan_sweep(snapshot: &Snapshot, selection: &SweepSelection) -> SweepPlan 
         .filter_map(|pid| sweepable.get(pid).map(|server| (*server).clone()))
         .collect();
     SweepPlan {
+        sampled_at_ms: snapshot.sampled_at_ms,
         freed_memory_bytes: targets.iter().map(|server| server.memory_bytes).sum(),
         targets,
     }
@@ -77,7 +78,7 @@ mod tests {
             cpu_percent: 0.0,
             started_at: 1_000 + u64::from(pid),
             cwd: Some(cwd.to_string()),
-            command_line: format!("node vite {pid}"),
+            command_line: "node vite".to_string(),
             program_name: Some("node".to_string()),
             name: "node".to_string(),
             process_group: None,
@@ -134,24 +135,46 @@ mod tests {
         fn stops_all_but_the_newest_of_every_group() {
             let snapshot = build_snapshot(&standard_host());
 
-            let plan = plan_sweep(&snapshot, &SweepSelection::KeepNewest { cwd: None });
+            let plan = plan_sweep(&snapshot, &SweepSelection::KeepNewest { pids: None });
 
             assert_eq!(target_pids(&plan), vec![10, 11, 20]);
             assert_eq!(plan.freed_memory_bytes, 300 * MIB);
         }
 
         #[test]
-        fn limits_itself_to_one_group_when_given_its_folder() {
+        fn leaves_the_other_group_of_the_same_folder_alone_when_given_one_groups_pids() {
+            let mut servers = vec![
+                process(10, WEB),
+                process(11, WEB),
+                process(20, WEB),
+                process(21, WEB),
+            ];
+            for api in &mut servers[2..] {
+                api.command_line = "node tsx server".to_string();
+            }
+
+            let plan = plan_sweep(
+                &build_snapshot(&host(servers)),
+                &SweepSelection::KeepNewest {
+                    pids: Some(vec![21, 20]),
+                },
+            );
+
+            assert_eq!(target_pids(&plan), vec![20]);
+        }
+
+        #[test]
+        fn keeps_a_copy_started_after_the_user_saw_the_group() {
             let snapshot = build_snapshot(&standard_host());
 
             let plan = plan_sweep(
                 &snapshot,
                 &SweepSelection::KeepNewest {
-                    cwd: Some(API.into()),
+                    pids: Some(vec![11, 10]),
                 },
             );
 
-            assert_eq!(target_pids(&plan), vec![20]);
+            assert_eq!(target_pids(&plan), vec![10, 11]);
         }
 
         #[test]
@@ -161,7 +184,7 @@ mod tests {
 
             let plan = plan_sweep(
                 &build_snapshot(&host(vec![agent, process(10, WEB), process(11, WEB)])),
-                &SweepSelection::KeepNewest { cwd: None },
+                &SweepSelection::KeepNewest { pids: None },
             );
 
             assert_eq!(target_pids(&plan), vec![10]);
@@ -174,7 +197,7 @@ mod tests {
 
             let plan = plan_sweep(
                 &build_snapshot(&sample),
-                &SweepSelection::KeepNewest { cwd: None },
+                &SweepSelection::KeepNewest { pids: None },
             );
 
             assert!(plan.targets.is_empty());

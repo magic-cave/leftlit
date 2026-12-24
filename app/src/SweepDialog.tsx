@@ -9,8 +9,9 @@ import { Text } from '@astryxdesign/core/Text';
 import { useRef, useState, type ReactNode } from 'react';
 import './shared.css';
 import { planSweep, sweep } from './agent';
-import { formatBytes, serverTitle } from './format';
+import { formatBytes, formatUptime, serverTitle, uptimeSeconds } from './format';
 import { useLocale, useTranslate } from './i18n';
+import type { Server } from './protocol/Server';
 import type { SweepPlan } from './protocol/SweepPlan';
 import type { SweepResult } from './protocol/SweepResult';
 import type { SweepSelection } from './protocol/SweepSelection';
@@ -115,6 +116,8 @@ export const useSweep = ({ onSwept }: { onSwept?: () => void } = {}): { begin: (
       width={DIALOG_WIDTH}
       purpose={phase.kind === 'running' ? 'required' : 'info'}
       padding={3}
+      // The other phases are named by their DialogHeader.
+      aria-label={phase.kind === 'planning' ? t('sweepPlanning') : undefined}
     >
       <SweepSheet phase={phase} onConfirm={confirm} onClose={close} />
     </Dialog>
@@ -171,7 +174,7 @@ const SweepSheet = ({
                   <Item
                     key={server.pid}
                     label={t('sweepTarget', { project: serverTitle(server), pid: server.pid })}
-                    description={server.ports.map((port) => `:${port}`).join(' ')}
+                    description={<TargetDetail server={server} sampledAtMs={plan.sampled_at_ms} />}
                     endContent={<Text type="supporting">{formatBytes(locale, server.memory_bytes)}</Text>}
                   />
                 ))}
@@ -220,6 +223,20 @@ const SweepSheet = ({
       );
     }
   }
+};
+
+/** Tells the targets of one Duplicate group apart, whose folder name is the same. */
+const TargetDetail = ({ server, sampledAtMs }: { server: Server; sampledAtMs: number }) => {
+  const t = useTranslate();
+  const ports = server.ports.map((port) => `:${port}`).join(' ');
+  return (
+    <>
+      <span className="ll-sweep-facts ll-num">{`${ports} · ${formatUptime(t, uptimeSeconds(server, sampledAtMs))}`}</span>
+      <span className="ll-sweep-command ll-mono" title={server.command_line}>
+        {server.command_line}
+      </span>
+    </>
+  );
 };
 
 const HostFailureList = ({ title, failures }: { title: string; failures: HostFailure[] }) => {

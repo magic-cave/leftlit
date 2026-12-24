@@ -31,3 +31,5 @@
 
 /* A long Sweep list scrolls inside the sheet so its buttons stay on screen in the 480px popover. */
 .ll-sweep-targets { max-block-size: 40vh; overflow-y: auto; }
+.ll-sweep-facts { display: block; }
+.ll-sweep-command { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 11px; }

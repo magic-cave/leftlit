@@ -31,7 +31,7 @@ A program the user gives work to, such as Claude Code or Codex, that opens a por
 _Avoid_: agent session, AI session
 
 **Duplicate group**:
-Two or more **Leftovers** on the same **Host** with the same working folder, usually one project started several times.
+Two or more **Leftovers** on the same **Host** started from the same working folder by the same command, whatever port each was given; usually one server started several times. Different servers of one folder, such as a web server and its API, are not duplicates.
 _Avoid_: cluster, clone
 
 ## Actions

@@ -80,6 +80,14 @@
       server({ pid: 51907, ports: [3000], megabytes: 618, cpu: 0.4, ageSeconds: 9 * MINUTE, cwd: `${MAC_HOME}/dev/docs-site`, commandLine: 'next-server (v15.1.0)', name: 'next-server' }),
       server({ pid: 44102, ports: [3001], megabytes: 571, cpu: 0.0, ageSeconds: 3 * HOUR + 12 * MINUTE, cwd: `${MAC_HOME}/dev/docs-site`, commandLine: 'next-server (v15.1.0)', name: 'next-server' }),
       server({ pid: 30988, ports: [3002], megabytes: 544, cpu: 0.0, ageSeconds: 26 * HOUR, cwd: `${MAC_HOME}/dev/docs-site`, commandLine: 'next-server (v15.1.0)', name: 'next-server' }),
+      // One folder, two different servers: no Duplicate group.
+      server({ pid: 46010, ports: [5174], megabytes: 305, cpu: 0.9, ageSeconds: 51 * MINUTE, cwd: `${MAC_HOME}/dev/shop`, commandLine: 'node ./node_modules/.bin/vite', name: 'node' }),
+      server({ pid: 46011, ports: [4000], megabytes: 148, cpu: 0.2, ageSeconds: 51 * MINUTE, cwd: `${MAC_HOME}/dev/shop`, commandLine: 'node ./node_modules/.bin/tsx server/index.ts', name: 'node' }),
+      // One folder, two Duplicate groups: the web server twice and the API twice.
+      server({ pid: 47200, ports: [5176], megabytes: 288, cpu: 0.7, ageSeconds: 14 * MINUTE, cwd: `${MAC_HOME}/dev/booking`, commandLine: `node ${MAC_HOME}/dev/booking/node_modules/.bin/vite --config ${MAC_HOME}/dev/booking/config/vite.development.config.ts --host 127.0.0.1 --port 5176`, name: 'node' }),
+      server({ pid: 43150, ports: [5175], megabytes: 274, cpu: 0.0, ageSeconds: 7 * HOUR + 5 * MINUTE, cwd: `${MAC_HOME}/dev/booking`, commandLine: `node ${MAC_HOME}/dev/booking/node_modules/.bin/vite --config ${MAC_HOME}/dev/booking/config/vite.development.config.ts --host 127.0.0.1 --port 5175`, name: 'node' }),
+      server({ pid: 47201, ports: [4002], megabytes: 131, cpu: 0.1, ageSeconds: 13 * MINUTE, cwd: `${MAC_HOME}/dev/booking`, commandLine: 'node ./node_modules/.bin/tsx server/index.ts --port 4002', name: 'node' }),
+      server({ pid: 43151, ports: [4001], megabytes: 126, cpu: 0.0, ageSeconds: 7 * HOUR + 4 * MINUTE, cwd: `${MAC_HOME}/dev/booking`, commandLine: 'node ./node_modules/.bin/tsx server/index.ts --port 4001', name: 'node' }),
       server({ pid: 39120, ports: [8000], megabytes: 96, cpu: 0.0, ageSeconds: 5 * HOUR + 40 * MINUTE, cwd: `${MAC_HOME}/dev/notes`, commandLine: 'python3 -m http.server 8000', name: 'python3' }),
       server({ pid: 612, ports: [5000, 7000], megabytes: 38, cpu: 0.0, ageSeconds: 6 * 24 * HOUR, cwd: null, commandLine: '/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter', name: 'ControlCenter', role: 'hidden' }),
     ],
@@ -88,7 +96,11 @@
       preset({ name: 'api', command: 'cargo run -p api-server', cwd: '~/dev/api', ports: [8080], state: { state: 'stopped' } }),
       preset({ name: 'worker', command: 'pnpm worker:dev', cwd: '~/dev/storefront', ports: [9229], state: { state: 'exited', code: 1 } }),
     ],
-    duplicateGroups: [{ cwd: `${MAC_HOME}/dev/docs-site`, pids: [51907, 44102, 30988] }],
+    duplicateGroups: [
+      { cwd: `${MAC_HOME}/dev/docs-site`, pids: [51907, 44102, 30988] },
+      { cwd: `${MAC_HOME}/dev/booking`, pids: [47200, 43150] },
+      { cwd: `${MAC_HOME}/dev/booking`, pids: [47201, 43151] },
+    ],
   });
 
   const N97_HOME = '/home/me';
@@ -111,14 +123,14 @@
     {
       id: LOCAL_HOST_ID,
       remote: null,
-      view: { status: 'connected', hello: { agent_version: '0.1.0', protocol_version: 1, os: 'macos', arch: 'aarch64' }, snapshot: macSnapshot },
+      view: { status: 'connected', hello: { agent_version: '0.1.0', protocol_version: 7, os: 'macos', arch: 'aarch64' }, snapshot: macSnapshot },
       last_seen_at_ms: SAMPLED_AT_MS,
       linger_command: null,
     },
     {
       id: 'n97',
       remote: { alias: 'n97', name: 'n97', browser_address: 'n97.tailnet.ts.net' },
-      view: { status: 'connected', hello: { agent_version: '0.1.0', protocol_version: 1, os: 'linux', arch: 'x86_64' }, snapshot: n97Snapshot },
+      view: { status: 'connected', hello: { agent_version: '0.1.0', protocol_version: 7, os: 'linux', arch: 'x86_64' }, snapshot: n97Snapshot },
       last_seen_at_ms: SAMPLED_AT_MS,
       linger_command: 'loginctl enable-linger me',
     },
@@ -172,13 +184,13 @@
 
   const planSweep = ({ hostId, selection }) => {
     const current = findSnapshot(hostId);
-    if (!current) return { targets: [], freed_memory_bytes: 0 };
+    if (!current) return { sampled_at_ms: SAMPLED_AT_MS, targets: [], freed_memory_bytes: 0 };
     const pids =
       selection.kind === 'checked'
         ? selection.targets.map((target) => target.pid)
-        : current.duplicate_groups.filter((group) => selection.cwd === null || group.cwd === selection.cwd).flatMap((group) => group.pids.slice(1));
+        : current.duplicate_groups.flatMap((group) => group.pids.slice(1)).filter((pid) => selection.pids === null || selection.pids.includes(pid));
     const targets = current.servers.filter((each) => pids.includes(each.pid) && each.is_stoppable);
-    return { targets, freed_memory_bytes: sumMegabytes(targets) };
+    return { sampled_at_ms: current.sampled_at_ms, targets, freed_memory_bytes: sumMegabytes(targets) };
   };
 
   const sendLog = (channel) => {
