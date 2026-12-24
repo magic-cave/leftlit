@@ -7,6 +7,10 @@ export type Server = { pid: number,
  */
 ports: Array<number>, 
 /**
+ * The `ports` that only programs on the Host itself can connect to, sorted.
+ */
+loopback_only_ports: Array<number>, 
+/**
  * Resident memory of the process and all its descendants.
  */
 memory_bytes: number, cpu_percent: number, 

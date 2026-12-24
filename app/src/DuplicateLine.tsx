@@ -8,6 +8,7 @@ import type { Snapshot } from './protocol/Snapshot';
 import type { SweepSelection } from './protocol/SweepSelection';
 import { ServerLine } from './ServerLine';
 import { StatusDot } from './StatusDot';
+import { TunnelLines } from './TunnelLine';
 
 /** One line for the whole Duplicate group; its Leftovers show only once it is opened. */
 export const DuplicateLine = ({
@@ -42,7 +43,11 @@ export const DuplicateLine = ({
           <Icon icon={isOpen ? 'chevronDown' : 'chevronRight'} size="xsm" color="secondary" />
         </>
       }
-      ports={<Ports ports={newest?.ports.slice(0, INLINE_PORT_LIMIT) ?? []} moreCount={olderCount} />}
+      ports={
+        <Ports ports={newest?.ports.slice(0, INLINE_PORT_LIMIT) ?? []} loopbackPorts={newest?.loopback_only_ports ?? []} moreCount={olderCount} />
+      }
+      // Once opened, each member shows its own.
+      notice={!isOpen && <TunnelLines ports={members.flatMap((server) => server.ports)} />}
       memory={formatBytes(locale, totalBytes)}
       opened={
         <>

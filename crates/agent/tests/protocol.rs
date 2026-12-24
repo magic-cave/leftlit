@@ -476,6 +476,7 @@ mod snapshot {
                 .find(|server| server.pid == helper.pid())
                 .unwrap();
             assert_eq!(server.ports, vec![helper.port]);
+            assert_eq!(server.loopback_only_ports, vec![helper.port]);
             assert_eq!(server.role, ServerRole::Leftover);
             assert!(server.memory_bytes > 0);
         }

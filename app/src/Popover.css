@@ -52,6 +52,12 @@
 .ll-port[data-closed='true'] { color: var(--color-text-disabled); }
 .ll-mem { text-align: end; font-size: 12px; }
 
+/* A port of the row that is opened on this Mac's localhost: its text starts under the row's name. */
+.ll-tunnel { display: flex; align-items: center; gap: 6px; padding: 0 8px 6px 23px; font-size: 11px; color: var(--color-text-secondary); }
+.ll-tunnel > svg { flex: 0 0 auto; }
+.ll-tunnel > .ll-btn { flex: 0 0 auto; }
+.ll-tunnel-text { flex: 1 1 auto; min-inline-size: 0; font-variant-numeric: tabular-nums; }
+
 /* Opened row */
 .ll-detail { padding: 2px 8px 8px; font-size: 11px; color: var(--color-text-secondary); }
 .ll-detail-command { font-family: var(--font-family-code); font-size: 11px; color: var(--color-text-primary); word-break: break-all; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

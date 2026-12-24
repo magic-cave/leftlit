@@ -201,14 +201,20 @@ fn collect_servers(
         .map(|socket| socket.pid)
         .filter(|pid| tree.by_pid.contains_key(pid))
         .collect();
-    let mut ports_by_root: BTreeMap<u32, BTreeSet<u16>> = BTreeMap::new();
+    // Port → whether every socket the server has on it is bound to a loopback address.
+    let mut ports_by_root: BTreeMap<u32, BTreeMap<u16, bool>> = BTreeMap::new();
     for socket in sample
         .sockets
         .iter()
         .filter(|socket| listening.contains(&socket.pid))
     {
         let root = tree.server_root(socket.pid, &listening);
-        ports_by_root.entry(root).or_default().insert(socket.port);
+        let is_loopback_only = ports_by_root
+            .entry(root)
+            .or_default()
+            .entry(socket.port)
+            .or_insert(true);
+        *is_loopback_only &= socket.is_loopback;
     }
     let roots: BTreeSet<u32> = ports_by_root.keys().copied().collect();
     ports_by_root
@@ -227,7 +233,12 @@ fn collect_servers(
             };
             Some(Server {
                 pid,
-                ports: ports.into_iter().collect(),
+                ports: ports.keys().copied().collect(),
+                loopback_only_ports: ports
+                    .iter()
+                    .filter(|(_, is_loopback_only)| **is_loopback_only)
+                    .map(|(port, _)| *port)
+                    .collect(),
                 memory_bytes: tree.subtree_memory(pid, &roots),
                 cpu_percent: process.cpu_percent,
                 started_at: process.started_at,
@@ -394,7 +405,18 @@ mod tests {
     }
 
     fn listen(pid: u32, port: u16) -> ListenerSocket {
-        ListenerSocket { pid, port }
+        ListenerSocket {
+            pid,
+            port,
+            is_loopback: false,
+        }
+    }
+
+    fn listen_on_loopback(pid: u32, port: u16) -> ListenerSocket {
+        ListenerSocket {
+            is_loopback: true,
+            ..listen(pid, port)
+        }
     }
 
     fn sample(processes: Vec<ProcessSample>, sockets: Vec<ListenerSocket>) -> HostSample {
@@ -757,6 +779,33 @@ mod tests {
 
             assert_eq!(snapshot.servers.len(), 1);
             assert_eq!(snapshot.servers[0].ports, vec![5173, 24678]);
+        }
+
+        #[test]
+        fn lists_the_ports_only_the_host_itself_can_reach() {
+            let snapshot = build_snapshot(&sample(
+                vec![process(10, 1, PROJECT)],
+                vec![listen_on_loopback(10, 9229), listen(10, 5173)],
+            ));
+
+            assert_eq!(server(&snapshot, 10).ports, vec![5173, 9229]);
+            assert_eq!(server(&snapshot, 10).loopback_only_ports, vec![9229]);
+        }
+
+        #[test]
+        fn counts_a_port_on_loopback_and_another_address_as_reachable_from_outside() {
+            let snapshot = build_snapshot(&sample(
+                vec![process(10, 1, PROJECT), process(11, 10, PROJECT)],
+                vec![
+                    listen_on_loopback(10, 5173),
+                    listen(10, 5173),
+                    listen(10, 3000),
+                    listen_on_loopback(11, 3000),
+                ],
+            ));
+
+            assert_eq!(server(&snapshot, 10).ports, vec![3000, 5173]);
+            assert!(server(&snapshot, 10).loopback_only_ports.is_empty());
         }
 
         #[test]

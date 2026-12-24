@@ -92,6 +92,7 @@ mod tests {
             .map(|process| ListenerSocket {
                 pid: process.pid,
                 port: u16::try_from(process.pid).unwrap() + 5000,
+                is_loopback: false,
             })
             .collect();
         HostSample {

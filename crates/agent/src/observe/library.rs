@@ -11,10 +11,7 @@ impl ListenerSource for LibraryListeners {
             .filter(|socket| {
                 socket.protocol == Protocol::TCP && socket.state == SocketState::Listen
             })
-            .map(|socket| ListenerSocket {
-                pid: socket.process.pid,
-                port: socket.socket.port(),
-            })
+            .map(|socket| ListenerSocket::new(socket.process.pid, socket.socket))
             .collect())
     }
 }
@@ -25,15 +22,21 @@ mod tests {
     use std::net::TcpListener;
 
     #[test]
-    fn finds_a_port_this_process_listens_on() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
+    fn finds_the_ports_this_process_listens_on_and_which_are_loopback_only() {
+        let loopback = TcpListener::bind("127.0.0.1:0").unwrap();
+        let loopback_v6 = TcpListener::bind("[::1]:0").unwrap();
+        let everywhere = TcpListener::bind("0.0.0.0:0").unwrap();
 
         let sockets = LibraryListeners.list_listeners().unwrap();
 
-        assert!(sockets.contains(&ListenerSocket {
-            pid: std::process::id(),
-            port
-        }));
+        let cases = [(loopback, true), (loopback_v6, true), (everywhere, false)];
+        for (listener, is_loopback) in cases {
+            let expected = ListenerSocket {
+                pid: std::process::id(),
+                port: listener.local_addr().unwrap().port(),
+                is_loopback,
+            };
+            assert!(sockets.contains(&expected), "{expected:?} is not listed");
+        }
     }
 }

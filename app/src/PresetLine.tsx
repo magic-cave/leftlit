@@ -20,12 +20,14 @@ import {
   type PortBlocker,
   type PortShift,
 } from './presetPorts.ts';
+import { loopbackOnlyPorts } from './portTunnels.ts';
 import type { PortConflict } from './protocol/PortConflict';
 import type { PresetStartResult } from './protocol/PresetStartResult';
 import type { PresetView } from './protocol/PresetView';
 import type { Snapshot } from './protocol/Snapshot';
 import { describeFailure, logFailure, reasonFor } from './requestFailure';
 import { presetStateNote, presetTone, StatusDot } from './StatusDot';
+import { LocalhostButtons, TunnelLines } from './TunnelLine';
 
 export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot: Snapshot }) => {
   const t = useTranslate();
@@ -43,6 +45,7 @@ export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot:
   const shift = findPortShift(preset, snapshot);
   // A shifted row leads with the port that opened; the closed ones are already in its tag.
   const ports = [...new Set(shift ? [...shift.actual, ...preset.ports] : [...preset.ports, ...expectedPorts])];
+  const loopbackPorts = loopbackOnlyPorts(snapshot.servers.filter((server) => server.preset === name));
   // A refused start comes first: it is newer than the shift it may have come from.
   const fixableShift = canRestart && conflicts.length === 0 ? shift : null;
   const { blockers, unlisted } = groupByBlocker(fixableShift ? findPortHolders(fixableShift.expected, snapshot) : conflicts, snapshot);
@@ -167,7 +170,8 @@ export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot:
           </>
         )
       }
-      ports={<Ports ports={ports} openPorts={preset.ports} />}
+      ports={<Ports ports={ports} loopbackPorts={loopbackPorts} openPorts={preset.ports} />}
+      notice={<TunnelLines ports={ports} />}
       memory={isLive ? formatBytes(locale, preset.memory_bytes) : ''}
       tail={
         <Switch
@@ -185,7 +189,7 @@ export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot:
         <LineDetail
           command={command}
           facts={facts}
-          ports={<AllPorts ports={ports} openPorts={preset.ports} />}
+          ports={<AllPorts ports={ports} loopbackPorts={loopbackPorts} openPorts={preset.ports} />}
           notes={
             <>
               {!preset.is_defined && <div className="ll-detail-note">{t('presetUndefined')}</div>}
@@ -213,6 +217,7 @@ export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot:
                   isDisabled={isFreeingPorts}
                 />
               )}
+              <LocalhostButtons ports={preset.ports} loopbackPorts={loopbackPorts} />
               <SmallButton label={t('presetLogs')} onClick={showLog} />
               {/* Restarting a shifted Preset whose port is still taken would only leave it stopped. */}
               {canRestart && !shift && restartButton}

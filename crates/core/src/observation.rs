@@ -2,6 +2,7 @@
 //! core never calls the operating system.
 
 use std::error::Error;
+use std::net::SocketAddr;
 
 use crate::preset::PresetDefinition;
 
@@ -10,6 +11,19 @@ use crate::preset::PresetDefinition;
 pub struct ListenerSocket {
     pub pid: u32,
     pub port: u16,
+    /// Bound to a loopback address, so nothing outside the Host can connect to it.
+    pub is_loopback: bool,
+}
+
+impl ListenerSocket {
+    pub fn new(pid: u32, address: SocketAddr) -> Self {
+        Self {
+            pid,
+            port: address.port(),
+            // An IPv6 socket bound to an IPv4 address reports it as `::ffff:127.0.0.1`.
+            is_loopback: address.ip().to_canonical().is_loopback(),
+        }
+    }
 }
 
 pub type ListenerSourceError = Box<dyn Error + Send + Sync>;

@@ -1,7 +1,9 @@
 import { useId, type ReactNode } from 'react';
-import { openPort } from './agent';
+import { openPort, openPortOnLocalhost } from './agent';
+import type { HostEntry } from './host/HostEntry';
 import { browserAddress, useScopedHost } from './hostScope';
 import { useTranslate } from './i18n';
+import { needsTunnel } from './portTunnels.ts';
 
 type LineProps = {
   title: ReactNode;
@@ -9,6 +11,8 @@ type LineProps = {
   onToggle: () => void;
   ports: ReactNode;
   memory: string;
+  /** Shown under the row whether or not it is opened. */
+  notice?: ReactNode;
   /** What opening the row shows: the details of one server, or the members of a Duplicate group. */
   opened: ReactNode;
   isQuiet?: boolean;
@@ -22,7 +26,7 @@ type LineProps = {
  * One server on one line: name, ports, memory and a fixed end column, aligned across every row.
  * Clicking the name opens what lies below it.
  */
-export const Line = ({ title, isOpen, onToggle, ports, memory, opened, isQuiet = false, hoverActions, tail, isGroup = false }: LineProps) => {
+export const Line = ({ title, isOpen, onToggle, ports, memory, notice, opened, isQuiet = false, hoverActions, tail, isGroup = false }: LineProps) => {
   const openedId = useId();
   return (
     <div className="ll-item" data-open={isOpen} data-group={isGroup}>
@@ -35,6 +39,7 @@ export const Line = ({ title, isOpen, onToggle, ports, memory, opened, isQuiet =
         <span className="ll-mem ll-num">{memory}</span>
         <span className="ll-row-tail">{tail}</span>
       </div>
+      {notice}
       {isOpen && (
         <div id={openedId} className={isGroup ? 'll-group-members' : 'll-detail'}>
           {opened}
@@ -47,17 +52,24 @@ export const Line = ({ title, isOpen, onToggle, ports, memory, opened, isQuiet =
 // Constraint: a 380px row leaves the name too little room once a second port sits beside it.
 export const INLINE_PORT_LIMIT = 1;
 
+/** A failure is part of the Host view, where the row shows it, so here it is only logged. */
+export const openOnLocalhost = (host: HostEntry, port: number) =>
+  void openPortOnLocalhost(host.id, port).catch((error: unknown) => console.error('Opening the port on localhost failed:', error));
+
 /**
  * Port links that open the server in the browser; `openPorts` dims the expected ports nothing listens on yet.
+ * `loopbackPorts` are the ones only their Host can reach, which open on this Mac's localhost instead of the Host's address.
  * Ports past `limit` and `moreCount` collapse into one "+N" count.
  */
 export const Ports = ({
   ports,
+  loopbackPorts,
   openPorts,
   moreCount = 0,
   limit = INLINE_PORT_LIMIT,
 }: {
   ports: number[];
+  loopbackPorts: number[];
   openPorts?: number[];
   moreCount?: number;
   limit?: number;
@@ -70,7 +82,12 @@ export const Ports = ({
   return (
     <span className="ll-ports">
       {shown.map((port) => {
-        const label = t('openInBrowser', { address: browserAddress(host), port });
+        const isTunneled = needsTunnel(host, port, loopbackPorts);
+        const label = isTunneled ? t('openThroughTunnel', { port }) : t('openInBrowser', { address: browserAddress(host), port });
+        const open = () => {
+          if (isTunneled) openOnLocalhost(host, port);
+          else void openPort(host.id, port).catch((error: unknown) => console.error('Opening the port failed:', error));
+        };
         return (
           <button
             key={port}
@@ -79,7 +96,7 @@ export const Ports = ({
             data-closed={openPorts ? !openPorts.includes(port) : false}
             aria-label={label}
             title={label}
-            onClick={() => void openPort(host.id, port).catch((error: unknown) => console.error('Opening the port failed:', error))}
+            onClick={open}
           >
             :{port}
           </button>
@@ -101,10 +118,10 @@ export const SmallButton = ({ label, onClick, isDisabled = false }: { label: str
 );
 
 /** Every port as a link, for an opened row whose line had room for only some of them. */
-export const AllPorts = ({ ports, openPorts }: { ports: number[]; openPorts?: number[] }) =>
+export const AllPorts = ({ ports, loopbackPorts, openPorts }: { ports: number[]; loopbackPorts: number[]; openPorts?: number[] }) =>
   ports.length > INLINE_PORT_LIMIT ? (
     <div className="ll-detail-ports">
-      <Ports ports={ports} openPorts={openPorts} limit={ports.length} />
+      <Ports ports={ports} loopbackPorts={loopbackPorts} openPorts={openPorts} limit={ports.length} />
     </div>
   ) : null;
 

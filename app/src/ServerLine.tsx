@@ -11,6 +11,7 @@ import type { Server } from './protocol/Server';
 import type { Snapshot } from './protocol/Snapshot';
 import { describeFailure } from './requestFailure';
 import { StatusDot } from './StatusDot';
+import { LocalhostButtons, TunnelLines } from './TunnelLine';
 
 /** Inside a Duplicate group a member is named by its uptime, and the newest is the one a Sweep keeps. */
 export type GroupMember = 'newest' | 'older';
@@ -69,7 +70,8 @@ export const ServerLine = ({ server, snapshot, groupMember }: { server: Server; 
           </>
         )
       }
-      ports={<Ports ports={server.ports} />}
+      ports={<Ports ports={server.ports} loopbackPorts={server.loopback_only_ports} />}
+      notice={<TunnelLines ports={server.ports} />}
       memory={formatBytes(locale, server.memory_bytes)}
       tail={
         <span className="ll-tail-actions">
@@ -81,9 +83,10 @@ export const ServerLine = ({ server, snapshot, groupMember }: { server: Server; 
         <LineDetail
           command={server.command_line}
           facts={facts}
-          ports={<AllPorts ports={server.ports} />}
+          ports={<AllPorts ports={server.ports} loopbackPorts={server.loopback_only_ports} />}
           actions={
             <>
+              <LocalhostButtons ports={server.ports} loopbackPorts={server.loopback_only_ports} />
               <SmallButton label={t('copy')} onClick={copy} />
               {isStoppable && <SmallButton label={t('stop')} onClick={() => void stop()} />}
             </>

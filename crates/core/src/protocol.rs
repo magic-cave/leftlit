@@ -172,6 +172,8 @@ pub struct Server {
     pub pid: u32,
     /// Sorted, without duplicates.
     pub ports: Vec<u16>,
+    /// The `ports` that only programs on the Host itself can connect to, sorted.
+    pub loopback_only_ports: Vec<u16>,
     /// Resident memory of the process and all its descendants.
     #[ts(type = "number")]
     pub memory_bytes: u64,

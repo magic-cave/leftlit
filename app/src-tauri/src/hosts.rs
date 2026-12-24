@@ -135,7 +135,41 @@ impl Hosts {
             .filter(|remote| remote_host_id(&remote.alias) != id)
             .collect();
         self.save(remotes)?;
-        slots.remove(index).task.abort();
+        let removed = slots.remove(index);
+        removed.task.abort();
+        if let Some(tunnels) = &removed.host.tunnels {
+            tunnels.close_all();
+        }
+        Ok(())
+    }
+
+    /// Opens a remote Host's port on this Mac and answers with the local port; `None` when it was
+    /// closed meanwhile or an earlier call is still opening it.
+    pub async fn open_tunnel(&self, id: &str, port: u16) -> Result<Option<u16>, String> {
+        let host = self.get(id).map_err(|failure| failure.detail)?;
+        let Some(tunnels) = &host.tunnels else {
+            return Err(format!("the Host {id} is this Mac; it needs no tunnel"));
+        };
+        let on_change = Arc::clone(&self.on_change);
+        // Weak, so that an open tunnel does not keep a removed Host, and so itself, alive.
+        let changed_host = Arc::downgrade(&host);
+        let report_change = move || {
+            if let Some(host) = changed_host.upgrade() {
+                on_change(&host);
+            }
+        };
+        tunnels
+            .open(port, Arc::new(report_change))
+            .await
+            .map_err(|failure| failure.detail)
+    }
+
+    pub fn close_tunnel(&self, id: &str, port: u16) -> Result<(), String> {
+        let host = self.get(id).map_err(|failure| failure.detail)?;
+        if let Some(tunnels) = &host.tunnels {
+            tunnels.close(port);
+            (self.on_change)(&host);
+        }
         Ok(())
     }
 

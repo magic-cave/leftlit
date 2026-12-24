@@ -21,6 +21,7 @@ use crate::host_config::RemoteHostConfig;
 use crate::launch_agent;
 use crate::remote_install::{self, LingerReport};
 use crate::transport::{SSH_FAILURE_EXIT_CODE, Session, Transport};
+use crate::tunnel::{PortTunnel, Tunnels};
 
 pub const LOCAL_HOST_ID: &str = "local";
 pub const HOSTS_VIEW_EVENT: &str = "hosts-view";
@@ -71,6 +72,8 @@ pub struct HostEntry {
     pub last_seen_at_ms: Option<u64>,
     /// Set when the Host stops the Agent at logout: the command that keeps it running.
     pub linger_command: Option<String>,
+    /// The Host's ports opened on this Mac's localhost, or that could not be; none for this Mac.
+    pub tunnels: Vec<PortTunnel>,
 }
 
 /// What a log window receives while it follows a Preset's log.
@@ -138,6 +141,8 @@ pub fn remote_host_id(alias: &str) -> String {
 pub struct Host {
     pub id: String,
     pub remote: Option<RemoteHostConfig>,
+    /// `None` for this Mac, whose ports are on its localhost already.
+    pub tunnels: Option<Tunnels>,
     transport: Box<dyn Transport>,
     setup: AgentSetup,
     status: Mutex<HostStatus>,
@@ -166,6 +171,9 @@ impl Host {
     ) -> Self {
         Self {
             id,
+            tunnels: remote
+                .as_ref()
+                .map(|remote| Tunnels::over_ssh(&remote.alias)),
             remote,
             transport,
             setup,
@@ -182,6 +190,7 @@ impl Host {
             view: status.view.clone().unwrap_or(HostView::Connecting),
             last_seen_at_ms: status.last_seen_at_ms,
             linger_command: status.linger_command.clone(),
+            tunnels: self.tunnels.as_ref().map_or_else(Vec::new, Tunnels::list),
         }
     }
 
@@ -245,7 +254,21 @@ impl Host {
         self.status.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn close_tunnels_without_server(&self, snapshot: &Snapshot) {
+        if let Some(tunnels) = &self.tunnels {
+            let listening_ports = snapshot
+                .servers
+                .iter()
+                .flat_map(|server| server.ports.iter().copied())
+                .collect();
+            tunnels.close_except(&listening_ports);
+        }
+    }
+
     fn set_view(&self, view: HostView) {
+        if let HostView::Connected { snapshot, .. } = &view {
+            self.close_tunnels_without_server(snapshot);
+        }
         let mut status = self.lock_status();
         if matches!(view, HostView::Connected { .. }) {
             status.last_seen_at_ms = Some(now_ms());

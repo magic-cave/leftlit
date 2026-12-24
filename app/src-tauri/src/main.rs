@@ -12,6 +12,7 @@ mod placement;
 mod popover;
 mod remote_install;
 mod transport;
+mod tunnel;
 mod windows;
 
 use std::sync::Arc;
@@ -54,6 +55,8 @@ fn main() {
             commands::set_login_item_enabled,
             commands::back_to_popover,
             commands::open_port,
+            commands::open_port_on_localhost,
+            commands::close_tunnel,
             commands::system_locale,
             commands::quit_app,
         ])

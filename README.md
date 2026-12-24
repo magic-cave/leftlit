@@ -2,11 +2,11 @@
 
 A macOS menu bar app for the dev servers you left running — on this Mac and on your other machines.
 
-> **Status: early development.** v1 is being built in the open; expect rough edges.
+> **Status: early releases (0.x).** Expect rough edges.
 
 ## How Leftlit differs
 
-Port tools such as LeftOpen, strayport, Portreaper, PortKiller and Port Pilot show what listens on the Mac in front of you and let you kill it. Leftlit v1 is built for a different day (most of this list is still in progress):
+Port tools such as LeftOpen, strayport, Portreaper, PortKiller and Port Pilot show what listens on the Mac in front of you and let you kill it. Leftlit is built for a different day:
 
 - **Every machine, one menu.** Add a remote host by its SSH alias (for example a headless Linux box) and its servers appear next to this Mac's. Leftlit installs and upgrades its Agent there for you.
 - **Start servers, not just stop them.** Define Presets (command, folder, expected ports, environment) in the app or by hand in `~/.config/leftlit/presets.toml`, switch them on and off, and follow their logs live. They keep running when the app quits.
@@ -35,6 +35,8 @@ To watch another machine, open Settings → Hosts → Add Host and enter the ali
 ## How it works
 
 Each machine (a **Host**) runs one Leftlit **Agent** as a user service: a LaunchAgent on macOS, a systemd user unit on Linux. The Agent watches TCP listeners, owns the processes of your Presets, and answers only on a Unix socket readable by you alone (`~/.local/state/leftlit/agent.sock`). The app reaches this Mac's Agent through that socket and a remote Agent through `ssh <alias> leftlit-agent bridge`, so authentication is your existing SSH setup. The Agent opens no network port.
+
+A remote server that listens only inside its own machine (on `localhost`, the default of Vite and others) opens on this Mac's `localhost`: the app holds an ssh connection that forwards the port to `127.0.0.1` here, under the same number when it is free, until you disconnect, the server stops or the app quits.
 
 Design decisions live in [`docs/adr/`](docs/adr/) and the vocabulary in [`GLOSSARY.md`](GLOSSARY.md).
 

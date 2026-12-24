@@ -12,6 +12,10 @@ _Avoid_: machine, node, remote
 The Leftlit program that stays running on a **Host**, watches its **Listeners**, and owns the processes of its **Presets**.
 _Avoid_: daemon, supervisor, helper
 
+**Tunnel**:
+An SSH connection the app holds so that one port of a **Host** opens on this Mac's `localhost`.
+_Avoid_: proxy, forward, link
+
 ## Servers
 
 **Listener**:

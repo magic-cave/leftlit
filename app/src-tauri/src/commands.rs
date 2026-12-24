@@ -308,6 +308,30 @@ pub fn open_port(hosts: State<'_, Hosts>, host_id: String, port: u16) -> Result<
         Some(remote) => remote.browser_address.clone(),
         None => LOCAL_BROWSER_ADDRESS.to_string(),
     };
+    open_in_browser(&address, port)
+}
+
+/// Opens a remote Host's port through a tunnel to this Mac, for a server that listens inside its
+/// Host only or a page that must be on `localhost`. A failure shows on the server's row and leaves
+/// the browser alone.
+#[tauri::command]
+pub async fn open_port_on_localhost(
+    hosts: State<'_, Hosts>,
+    host_id: String,
+    port: u16,
+) -> Result<(), String> {
+    match hosts.open_tunnel(&host_id, port).await? {
+        Some(local_port) => open_in_browser(LOCAL_BROWSER_ADDRESS, local_port),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+pub fn close_tunnel(hosts: State<'_, Hosts>, host_id: String, port: u16) -> Result<(), String> {
+    hosts.close_tunnel(&host_id, port)
+}
+
+fn open_in_browser(address: &str, port: u16) -> Result<(), String> {
     let url = format!("http://{address}:{port}");
     let status = Command::new("open")
         .arg(&url)

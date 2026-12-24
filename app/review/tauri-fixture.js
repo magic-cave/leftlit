@@ -8,6 +8,9 @@
 // running on other ports than expected. `&blocker=` says who holds the expected ports in both cases:
 // `leftover` (default), `hidden` (Leftlit does not stop it), `preset` (another running Preset of the
 // Host) or `none` (free again). Stopping, starting and saving Presets change what the windows show.
+// `&tunnel=` puts n97's foresight, which listens inside its Host only, in a tunnel that is `open`, open
+// on another number (`elsewhere`), `opening` or `failed`; opening any other port on localhost then ends
+// the same way. Without it nothing is connected yet, and opening one works.
 (() => {
   const MEGABYTE = 1024 * 1024;
   const SAMPLED_AT_MS = Date.now();
@@ -24,11 +27,13 @@
   const conflictPreset = query.get('conflict');
   const shiftedPreset = query.get('shifted');
   const blockerKind = query.get('blocker') ?? 'leftover';
-  const KEPT_QUERY_KEYS = ['locale', 'hosts', 'conflict', 'shifted', 'blocker'];
+  const tunnelCase = query.get('tunnel');
+  const KEPT_QUERY_KEYS = ['locale', 'hosts', 'conflict', 'shifted', 'blocker', 'tunnel'];
 
-  const server = ({ pid, ports, megabytes, cpu, ageSeconds, cwd, commandLine, name, role = 'leftover', preset = null, isStoppable = true }) => ({
+  const server = ({ pid, ports, loopbackOnlyPorts = [], megabytes, cpu, ageSeconds, cwd, commandLine, name, role = 'leftover', preset = null, isStoppable = true }) => ({
     pid,
     ports,
+    loopback_only_ports: loopbackOnlyPorts,
     memory_bytes: megabytes * MEGABYTE,
     cpu_percent: cpu,
     started_at: SAMPLED_AT_SECONDS - ageSeconds,
@@ -113,8 +118,8 @@
     home: N97_HOME,
     servers: [
       server({ pid: 3478830, ports: [5197], megabytes: 616, cpu: 2.3, ageSeconds: 29 * MINUTE, cwd: `${N97_HOME}/dev/web-console`, commandLine: './node_modules/.bin/vite --host 100.64.0.7 --port 5197', name: 'node', role: 'preset', preset: 'web-console' }),
-      server({ pid: 3535537, ports: [34397], megabytes: 358, cpu: 0.0, ageSeconds: 16 * MINUTE, cwd: `${N97_HOME}/dev/foresight`, commandLine: `${N97_HOME}/.local/share/pnpm/node ./node_modules/.bin/astro dev --port 34397`, name: 'node' }),
-      server({ pid: 3301245, ports: [8787, 9230], megabytes: 281, cpu: 0.6, ageSeconds: 2 * 24 * HOUR + 4 * HOUR, cwd: `${N97_HOME}/dev/edge-worker`, commandLine: 'workerd serve --experimental --socket-addr=entry=0.0.0.0:8787', name: 'workerd' }),
+      server({ pid: 3535537, ports: [34397], loopbackOnlyPorts: [34397], megabytes: 358, cpu: 0.0, ageSeconds: 16 * MINUTE, cwd: `${N97_HOME}/dev/foresight`, commandLine: `${N97_HOME}/.local/share/pnpm/node ./node_modules/.bin/astro dev --port 34397`, name: 'node' }),
+      server({ pid: 3301245, ports: [8787, 9230], loopbackOnlyPorts: [9230], megabytes: 281, cpu: 0.6, ageSeconds: 2 * 24 * HOUR + 4 * HOUR, cwd: `${N97_HOME}/dev/edge-worker`, commandLine: 'workerd serve --experimental --socket-addr=entry=0.0.0.0:8787', name: 'workerd' }),
       server({ pid: 901, ports: [22], megabytes: 9, cpu: 0.0, ageSeconds: 19 * 24 * HOUR, cwd: '/', commandLine: 'sshd: /usr/sbin/sshd -D [listener]', name: 'sshd', role: 'hidden' }),
     ],
     presets: [
@@ -124,6 +129,15 @@
     duplicateGroups: [],
   });
 
+  const FORESIGHT_PORT = 34397;
+
+  /** How a tunnel to this port ends up in the `&tunnel=` case under review. */
+  const tunnelState = (port) => {
+    if (tunnelCase === 'opening') return { status: 'opening' };
+    if (tunnelCase === 'failed') return { status: 'failed', reason: 'forwarding_refused', detail: 'channel 2: open failed: administratively prohibited: open failed' };
+    return { status: 'open', local_port: tunnelCase === 'elsewhere' ? 50123 : port };
+  };
+
   const allHosts = [
     {
       id: LOCAL_HOST_ID,
@@ -131,6 +145,7 @@
       view: { status: 'connected', hello: { agent_version: '0.1.0', protocol_version: 7, os: 'macos', arch: 'aarch64' }, snapshot: macSnapshot },
       last_seen_at_ms: SAMPLED_AT_MS,
       linger_command: null,
+      tunnels: [],
     },
     {
       id: 'n97',
@@ -138,6 +153,7 @@
       view: { status: 'connected', hello: { agent_version: '0.1.0', protocol_version: 7, os: 'linux', arch: 'x86_64' }, snapshot: n97Snapshot },
       last_seen_at_ms: SAMPLED_AT_MS,
       linger_command: 'loginctl enable-linger me',
+      tunnels: tunnelCase ? [{ port: FORESIGHT_PORT, state: tunnelState(FORESIGHT_PORT) }] : [],
     },
     {
       id: 'studio',
@@ -145,11 +161,13 @@
       view: { status: 'unreachable', detail: 'ssh: connect to host studio port 22: Operation timed out' },
       last_seen_at_ms: SAMPLED_AT_MS - 26 * HOUR * 1000,
       linger_command: null,
+      tunnels: [],
     },
   ];
   const hosts = allHosts.slice(0, hostLimit);
 
   const BLOCKER_PID = 40877;
+  const TUNNEL_OPENING_MS = 900;
   let nextRunPid = 60001;
 
   const findPreset = (current, name) => current.presets.find((each) => each.definition.name === name);
@@ -258,6 +276,23 @@
     return { pid, outcome: 'terminated' };
   };
 
+  const setTunnel = (hostId, port, state) => {
+    const host = hosts.find((each) => each.id === hostId);
+    const others = host.tunnels.filter((each) => each.port !== port);
+    host.tunnels = state === null ? others : [...others, { port, state }].sort((left, right) => left.port - right.port);
+    window.leftlitFixture.emitHosts();
+  };
+
+  /** Shows the wait first, as a real ssh login takes a moment. */
+  const openPortOnLocalhost = ({ hostId, port }) => {
+    setTunnel(hostId, port, { status: 'opening' });
+    setTimeout(() => {
+      const isStillWanted = hosts.find((each) => each.id === hostId).tunnels.some((each) => each.port === port);
+      if (isStillWanted) setTunnel(hostId, port, tunnelState(port));
+    }, TUNNEL_OPENING_MS);
+    return null;
+  };
+
   const savePreset = ({ hostId, originalName, definition }) => {
     const added = { definition, is_defined: true, ports: [], state: { state: 'stopped' }, pid: null, memory_bytes: 0 };
     const edit = (each) => {
@@ -335,6 +370,8 @@
     restart_preset: restartPreset,
     stop_preset: stopPreset,
     save_preset: savePreset,
+    open_port_on_localhost: openPortOnLocalhost,
+    close_tunnel: ({ hostId, port }) => void setTunnel(hostId, port, null),
     open_table_window: () => openWindow({ window: 'table' }),
     open_settings_window: () => openWindow({ window: 'settings' }),
     open_log_window: ({ hostId, name }) => openWindow({ window: 'log', host: hostId, preset: name }),

@@ -47,6 +47,10 @@ export const openSettingsWindow = () => invoke<void>('open_settings_window');
 export const openLogWindow = (hostId: string, name: string) => invoke<void>('open_log_window', { hostId, name });
 export const backToPopover = () => invoke<void>('back_to_popover');
 export const openPort = (hostId: string, port: number) => invoke<void>('open_port', { hostId, port });
+/** For a remote Host's port: opens it in the browser on this Mac's localhost. The tunnel's progress and failure arrive in the Host view. */
+export const openPortOnLocalhost = (hostId: string, port: number) => invoke<void>('open_port_on_localhost', { hostId, port });
+/** Ends the tunnel, stops one that is still opening, or dismisses a failed one. */
+export const closeTunnel = (hostId: string, port: number) => invoke<void>('close_tunnel', { hostId, port });
 export const fetchSystemLocale = () => invoke<string>('system_locale');
 export const fetchLoginItemEnabled = () => invoke<boolean>('login_item_enabled');
 export const setLoginItemEnabled = (isEnabled: boolean) => invoke<void>('set_login_item_enabled', { isEnabled });

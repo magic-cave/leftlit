@@ -101,7 +101,7 @@ impl CommandBridge {
         else {
             return Err(AgentClientError::Closed);
         };
-        let stderr_tail = collect_stderr(stderr);
+        let stderr_tail = collect_stderr("bridge", stderr);
         let child = Arc::new(Mutex::new(Some(child)));
         let stream = ChildStream {
             io: join_halves(stdout, stdin),
@@ -151,14 +151,14 @@ pub fn ssh_options() -> Vec<OsString> {
     .collect()
 }
 
-/// Keeps the end of the bridge's stderr for the error message and logs every line.
-fn collect_stderr(stderr: ChildStderr) -> Arc<Mutex<String>> {
+/// Keeps the end of a command's stderr for the error message and logs every line under `source`.
+pub fn collect_stderr(source: &'static str, stderr: ChildStderr) -> Arc<Mutex<String>> {
     let tail = Arc::new(Mutex::new(String::new()));
     let writer = Arc::clone(&tail);
     tokio::spawn(async move {
         let mut lines = BufReader::new(stderr).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            eprintln!("leftlit: bridge: {line}");
+            eprintln!("leftlit: {source}: {line}");
             let mut kept = lock(&writer);
             kept.push_str(&line);
             kept.push('\n');
@@ -184,7 +184,7 @@ async fn wait_for_exit(child: &Mutex<Option<Child>>) -> Option<ExitStatus> {
         .ok()
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic while holding the lock leaves plain data behind, which is still usable.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
