@@ -2,6 +2,7 @@
 
 pub mod classify;
 pub mod observation;
+pub mod package_script;
 pub mod paths;
 pub mod preset;
 pub mod protocol;

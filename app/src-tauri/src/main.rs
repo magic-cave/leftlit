@@ -10,6 +10,7 @@ mod log_follow;
 mod login_item;
 mod placement;
 mod popover;
+mod preset_handoff;
 mod remote_install;
 mod transport;
 mod tunnel;
@@ -24,6 +25,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::host::{AgentSetup, HOSTS_VIEW_EVENT, Host, LOCAL_HOST_ID};
 use crate::hosts::Hosts;
 use crate::log_follow::LogFollows;
+use crate::preset_handoff::PresetHandoff;
 use crate::transport::LocalSocket;
 
 // Constraint: matches the target folder of bundle.resources in tauri.conf.json.
@@ -44,6 +46,9 @@ fn main() {
             commands::stop_preset,
             commands::save_preset,
             commands::delete_preset,
+            commands::read_run_commands,
+            commands::open_preset_form,
+            commands::take_preset_draft,
             commands::follow_log,
             commands::unfollow_log,
             commands::read_log_tail,
@@ -92,6 +97,7 @@ fn main() {
             );
             app.manage(hosts);
             app.manage(LogFollows::default());
+            app.manage(PresetHandoff::default());
             popover::install(app.handle())?;
             publish(app.handle());
             Ok(())

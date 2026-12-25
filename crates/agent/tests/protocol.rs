@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::fs::Permissions;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
@@ -14,9 +15,9 @@ use leftlit_core::preset::{PresetDefinition, parse_presets};
 use leftlit_core::protocol::{
     AgentHello, AgentMessage, ClientHello, ClientMessage, LogLines, LogTailRequest,
     PROTOCOL_VERSION, PresetName, PresetPutRequest, PresetStartRequest, PresetStartResult,
-    PresetState, PresetStopped, PresetView, Project, ProtocolErrorCode, Reply, Request, Server,
-    ServerRole, Snapshot, StopOutcome, StopRequest, Stopped, SweepRequest, SweepSelection,
-    decode_line, encode_line,
+    PresetState, PresetStopped, PresetView, Project, ProtocolErrorCode, Reply, Request, RunCommand,
+    RunCommandsRequest, Server, ServerRole, Snapshot, StopOutcome, StopRequest, Stopped,
+    SweepRequest, SweepSelection, decode_line, encode_line,
 };
 use rustix::process::{Pid as GroupId, Signal, kill_process_group, test_kill_process_group};
 use tempfile::TempDir;
@@ -1104,6 +1105,95 @@ mod preset_edit {
         let view = preset_view(&snapshot, "web");
         assert_eq!(view.definition, definition);
         assert!(view.is_defined);
+    }
+
+    #[test]
+    fn a_new_file_is_readable_by_the_user_alone() {
+        let dirs = AgentDirs::new();
+        let agent = RunningAgent::start_in(Arc::clone(&dirs));
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+
+        put_preset(&mut stream, None, &definition_in("web", dirs.config.path()));
+
+        assert_eq!(mode_of(&paths::presets_path(dirs.config.path())), 0o600);
+    }
+
+    #[test]
+    fn saving_and_deleting_keep_the_files_permissions() {
+        for mode in [0o600, 0o640] {
+            let dirs = AgentDirs::new();
+            dirs.write_presets("# mine\n");
+            let file = paths::presets_path(dirs.config.path());
+            std::fs::set_permissions(&file, Permissions::from_mode(mode)).unwrap();
+            // An interrupted save left its file behind, open to everyone.
+            let interrupted = file.with_extension("toml.tmp");
+            std::fs::write(&interrupted, "").unwrap();
+            std::fs::set_permissions(&interrupted, Permissions::from_mode(0o666)).unwrap();
+            let agent = RunningAgent::start_in(Arc::clone(&dirs));
+            let mut stream = UnixStream::connect(agent.socket()).unwrap();
+
+            put_preset(&mut stream, None, &definition_in("web", dirs.config.path()));
+            let mode_after_saving = mode_of(&file);
+            let deleted = send(
+                &mut stream,
+                Request::PresetDelete(PresetName { name: "web".into() }),
+            );
+
+            assert!(matches!(deleted, Reply::PresetDeleted(_)));
+            assert_eq!((mode_after_saving, mode_of(&file)), (mode, mode));
+        }
+    }
+
+    #[test]
+    fn a_symlinked_file_is_edited_where_it_lives_with_its_permissions() {
+        let dirs = AgentDirs::new();
+        let dotfiles = tempfile::tempdir().unwrap();
+        let real_file = dotfiles.path().join("leftlit.toml");
+        std::fs::write(&real_file, "").unwrap();
+        std::fs::set_permissions(&real_file, Permissions::from_mode(0o600)).unwrap();
+        let link = paths::presets_path(dirs.config.path());
+        std::os::unix::fs::symlink(&real_file, &link).unwrap();
+        let agent = RunningAgent::start_in(Arc::clone(&dirs));
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+
+        put_preset(&mut stream, None, &definition_in("web", dirs.config.path()));
+
+        assert!(link.is_symlink());
+        assert_eq!(mode_of(&real_file), 0o600);
+        let written = std::fs::read_to_string(&real_file).unwrap();
+        assert_eq!(parse_presets(&written).unwrap()[0].name, "web");
+    }
+
+    #[test]
+    fn lists_the_run_commands_of_a_folder_and_none_without_a_package() {
+        let agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("pnpm-lock.yaml"), "").unwrap();
+        let mut run_commands = || {
+            let folder = project.path().display().to_string();
+            send(
+                &mut stream,
+                Request::RunCommands(RunCommandsRequest { folder }),
+            )
+        };
+
+        let without_package = run_commands();
+        std::fs::write(
+            project.path().join("package.json"),
+            r#"{"scripts": {"dev": "vite"}}"#,
+        )
+        .unwrap();
+        let with_package = run_commands();
+
+        assert_eq!(without_package, Reply::RunCommands(Vec::new()));
+        assert_eq!(
+            with_package,
+            Reply::RunCommands(vec![RunCommand {
+                script: "dev".into(),
+                command: "pnpm dev".into(),
+            }])
+        );
     }
 
     #[test]

@@ -34,6 +34,8 @@ pub enum Request {
     PresetPut(PresetPutRequest),
     /// Removes a Preset from `presets.toml`; a running Preset keeps running until stopped.
     PresetDelete(PresetName),
+    /// Which commands the `package.json` of a folder offers for a Preset; nothing is run.
+    RunCommands(RunCommandsRequest),
     /// Answers with the last lines of the Preset's log, then sends each new batch of lines
     /// under the same id until the client closes the connection. The connection carries
     /// nothing else from then on.
@@ -87,6 +89,13 @@ pub struct PresetPutRequest {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+pub struct RunCommandsRequest {
+    /// `~/` is the Host user's home folder.
+    pub folder: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct LogTailRequest {
     pub name: String,
     /// How many of the last lines to send first; the Agent caps it.
@@ -130,6 +139,8 @@ pub enum Reply {
     PresetStopped(PresetStopped),
     PresetSaved(PresetName),
     PresetDeleted(PresetName),
+    /// Likeliest to start a server first; empty without a readable `package.json`.
+    RunCommands(Vec<RunCommand>),
     LogLines(LogLines),
     SweepPlanned(SweepPlan),
     Swept(SweepResult),
@@ -260,6 +271,15 @@ pub struct PresetStartResult {
     /// Other processes already listening on expected ports; `is_started` is false when there are
     /// any and the request did not accept them.
     pub port_conflicts: Vec<PortConflict>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RunCommand {
+    /// The script's name in `package.json`, such as `dev`.
+    pub script: String,
+    /// Runs the script with the project's own tool, such as `pnpm dev`.
+    pub command: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

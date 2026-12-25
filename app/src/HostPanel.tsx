@@ -2,12 +2,13 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
 import type { ReactNode } from 'react';
-import { openSettingsWindow, refreshHost } from './agent';
+import { openPresetForm, openSettingsWindow, refreshHost } from './agent';
 import { DuplicateLine } from './DuplicateLine';
 import type { HostEntry } from './host/HostEntry';
-import { HostScope, hostName, lastSeenText } from './hostScope';
+import { HostScope, hostName, lastSeenText, useScopedHost } from './hostScope';
 import { useLocale, useTranslate } from './i18n';
 import { SmallButton } from './PopoverLine';
+import { emptyDraft } from './presetDraft.ts';
 import { PresetLine } from './PresetLine';
 import type { DuplicateGroup } from './protocol/DuplicateGroup';
 import type { Server } from './protocol/Server';
@@ -107,6 +108,19 @@ const GroupLabel = ({ title, count }: { title: string; count: number }) => (
   </h3>
 );
 
+/** The way to the first Preset of a Host that has none. */
+const FirstPreset = ({ note }: { note: string }) => {
+  const t = useTranslate();
+  const { id: hostId } = useScopedHost();
+  const addPreset = () => void openPresetForm(emptyDraft(hostId)).catch((error: unknown) => console.error('Opening the Preset form failed:', error));
+  return (
+    <div className="ll-empty">
+      <span>{note}</span>
+      <SmallButton label={t('presetAddFirst')} onClick={addPreset} />
+    </div>
+  );
+};
+
 const byMemoryDescending = (left: Server, right: Server) => right.memory_bytes - left.memory_bytes;
 
 const HostServers = ({
@@ -126,12 +140,15 @@ const HostServers = ({
   const groups = [...snapshot.duplicate_groups].sort((left, right) => newestStart(right) - newestStart(left));
   const leftoverCount = groupedPids.size + loneLeftovers.length;
   const isShowingHidden = isShowingAll && hidden.length > 0;
+  // An unreadable presets.toml also leaves the list empty, but may hold Presets, and the Agent refuses to add one to it.
+  const hasNoPresets = snapshot.presets.length === 0 && snapshot.preset_config_error === null;
 
   if (snapshot.presets.length === 0 && leftoverCount === 0 && !isShowingHidden) {
-    return <div className="ll-empty">{t('noServers')}</div>;
+    return hasNoPresets ? <FirstPreset note={t('noServers')} /> : <div className="ll-empty">{t('noServers')}</div>;
   }
   return (
     <>
+      {hasNoPresets && <FirstPreset note={t('presetsNone')} />}
       {snapshot.presets.length > 0 && <GroupLabel title={t('presets')} count={snapshot.presets.length} />}
       {snapshot.presets.map((preset) => (
         <PresetLine key={preset.definition.name} preset={preset} snapshot={snapshot} />

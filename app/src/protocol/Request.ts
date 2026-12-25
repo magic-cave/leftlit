@@ -4,8 +4,9 @@ import type { LogTailRequest } from "./LogTailRequest";
 import type { PresetName } from "./PresetName";
 import type { PresetPutRequest } from "./PresetPutRequest";
 import type { PresetStartRequest } from "./PresetStartRequest";
+import type { RunCommandsRequest } from "./RunCommandsRequest";
 import type { StopRequest } from "./StopRequest";
 import type { SweepRequest } from "./SweepRequest";
 import type { SweepSelection } from "./SweepSelection";
 
-export type Request = { "method": "hello", "params": ClientHello } | { "method": "snapshot" } | { "method": "stop", "params": StopRequest } | { "method": "preset_start", "params": PresetStartRequest } | { "method": "preset_stop", "params": PresetName } | { "method": "preset_restart", "params": PresetStartRequest } | { "method": "preset_put", "params": PresetPutRequest } | { "method": "preset_delete", "params": PresetName } | { "method": "log_tail", "params": LogTailRequest } | { "method": "sweep_plan", "params": SweepSelection } | { "method": "sweep", "params": SweepRequest };
+export type Request = { "method": "hello", "params": ClientHello } | { "method": "snapshot" } | { "method": "stop", "params": StopRequest } | { "method": "preset_start", "params": PresetStartRequest } | { "method": "preset_stop", "params": PresetName } | { "method": "preset_restart", "params": PresetStartRequest } | { "method": "preset_put", "params": PresetPutRequest } | { "method": "preset_delete", "params": PresetName } | { "method": "run_commands", "params": RunCommandsRequest } | { "method": "log_tail", "params": LogTailRequest } | { "method": "sweep_plan", "params": SweepSelection } | { "method": "sweep", "params": SweepRequest };

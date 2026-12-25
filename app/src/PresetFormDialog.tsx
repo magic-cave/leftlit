@@ -8,6 +8,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
 import { useState } from 'react';
 import { savePreset } from './agent';
+import type { PresetDraft } from './host/PresetDraft';
 import { useTranslate } from './i18n';
 import {
   EMPTY_PRESET_FORM,
@@ -21,22 +22,28 @@ import {
 } from './presetForm';
 import type { PresetDefinition } from './protocol/PresetDefinition';
 import { logFailure, reasonFor } from './requestFailure';
+import { RunCommandButtons, useRunCommands } from './RunCommandButtons';
+import { usePresetTakeOver } from './usePresetTakeOver';
 
 const DIALOG_WIDTH = 480;
 const ENV_ROWS = 4;
+// Goal: enough time to read the offer to replace the running server and press it.
+const TAKE_OVER_OFFER_MS = 15_000;
 
 /**
  * Mount it to open it, so each opening starts from `original` (the Preset being edited; `null`
- * adds a new one).
+ * adds a new one). A new one starts from `draft` when the popover handed one over.
  */
 export const PresetFormDialog = ({
   hostId,
   original,
+  draft,
   definedNames,
   onClose,
 }: {
   hostId: string;
   original: PresetDefinition | null;
+  draft: PresetDraft | null;
   definedNames: string[];
   onClose: () => void;
 }) => (
@@ -48,28 +55,36 @@ export const PresetFormDialog = ({
     purpose="form"
     width={DIALOG_WIDTH}
   >
-    <PresetForm hostId={hostId} original={original} definedNames={definedNames} onClose={onClose} />
+    <PresetForm hostId={hostId} original={original} draft={draft} definedNames={definedNames} onClose={onClose} />
   </Dialog>
 );
 
 const PresetForm = ({
   hostId,
   original,
+  draft,
   definedNames,
   onClose,
 }: {
   hostId: string;
   original: PresetDefinition | null;
+  draft: PresetDraft | null;
   definedNames: string[];
   onClose: () => void;
 }) => {
   const t = useTranslate();
   const showToast = useToast();
-  const [values, setValues] = useState<PresetFormValues>(() => (original ? toFormValues(original) : EMPTY_PRESET_FORM));
+  const [values, setValues] = useState<PresetFormValues>(() => {
+    const start = original ?? draft?.definition;
+    return start ? toFormValues(start) : EMPTY_PRESET_FORM;
+  });
   const [errors, setErrors] = useState<PresetFormErrors>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const runCommands = useRunCommands(hostId, values.cwd);
+  const takeOver = usePresetTakeOver(hostId);
   const originalName = original?.name ?? null;
+  const readCommand = draft?.definition.command ?? '';
 
   const changeField = (field: PresetField) => (value: string) => {
     setValues((current) => ({ ...current, [field]: value }));
@@ -81,6 +96,23 @@ const PresetForm = ({
   const statusOf = (field: PresetField) => {
     const message = errors[field];
     return message ? { type: 'error' as const, message: translateMessage(message) } : undefined;
+  };
+
+  const describeCommand = () => {
+    if (readCommand === '' || values.command !== readCommand) return t('presetFieldCommandDescription');
+    return t(runCommands.length > 0 ? 'presetCommandReadPick' : 'presetCommandRead');
+  };
+
+  const announceSaved = (name: string) => {
+    const leftover = draft?.leftover ?? null;
+    showToast({
+      body: t('presetSaved', { name }),
+      uniqueID: `preset-save-${name}`,
+      ...(leftover && {
+        autoHideDuration: TAKE_OVER_OFFER_MS,
+        endContent: <Button variant="ghost" size="sm" label={t('presetTakeOver')} clickAction={() => takeOver(name, leftover)} />,
+      }),
+    });
   };
 
   const save = async () => {
@@ -96,7 +128,7 @@ const PresetForm = ({
     setFailure(null);
     try {
       await savePreset(hostId, originalName, result.definition);
-      showToast({ body: t('presetSaved', { name }), uniqueID: `preset-save-${name}` });
+      announceSaved(name);
       onClose();
     } catch (error: unknown) {
       setIsSaving(false);
@@ -137,7 +169,7 @@ const PresetForm = ({
             />
             <TextInput
               label={t('presetFieldCommand')}
-              description={t('presetFieldCommandDescription')}
+              description={describeCommand()}
               placeholder={t('presetFieldCommandPlaceholder')}
               value={values.command}
               onChange={changeField('command')}
@@ -148,6 +180,7 @@ const PresetForm = ({
               hasSpellCheck={false}
               autoCapitalize="off"
             />
+            <RunCommandButtons commands={runCommands} onPick={changeField('command')} />
             <TextInput
               label={t('presetFieldFolder')}
               description={t('presetFieldFolderDescription')}

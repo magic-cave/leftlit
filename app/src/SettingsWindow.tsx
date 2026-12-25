@@ -6,11 +6,12 @@ import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Switch } from '@astryxdesign/core/Switch';
 import { useToast } from '@astryxdesign/core/Toast';
 import { Plus } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { deletePreset, fetchLoginItemEnabled, refreshHost, reinstallAgent, removeRemoteHost, setLoginItemEnabled } from './agent';
 import { shortenPath } from './format';
 import type { HostEntry } from './host/HostEntry';
 import type { HostView } from './host/HostView';
+import type { PresetDraft } from './host/PresetDraft';
 import { hostChangeReasonMessage, readHostChangeFailure } from './hostChangeFailure';
 import { HostFormDialog } from './HostFormDialog';
 import { hostName, lastSeenText } from './hostScope';
@@ -20,16 +21,28 @@ import type { PresetDefinition } from './protocol/PresetDefinition';
 import { describeFailure } from './requestFailure';
 import { TitleBar } from './TitleBar';
 import { useHosts } from './useHosts';
+import { usePresetDraft } from './usePresetDraft';
 import './SettingsWindow.css';
 
 type LoginItemState = { status: 'loading' } | { status: 'ready'; isEnabled: boolean } | { status: 'failed' };
-/** `original` is the Preset being edited; `null` adds a new one. */
-type PresetFormTarget = { original: PresetDefinition | null };
+/** `original` is the Preset being edited; `null` adds a new one, filled from `draft` when the popover started it. */
+type PresetFormTarget = { hostId: string; original: PresetDefinition | null; draft: PresetDraft | null };
+/** `openingId` differs between openings: a form that takes the place of an open one starts anew, and the old one cannot close it. */
+type OpenPresetForm = PresetFormTarget & { openingId: number };
 
 /** Sections stack in one scrolling page, each a titled box of equal rows. */
 export const SettingsWindow = () => {
   const t = useTranslate();
   const hosts = useHosts();
+  // Lives above the sections because a Preset started in the popover can come before its Host is listed here.
+  const [presetForm, setPresetForm] = useState<OpenPresetForm | null>(null);
+  const lastOpeningId = useRef(0);
+  const openPresetForm = useCallback((target: PresetFormTarget) => {
+    lastOpeningId.current += 1;
+    setPresetForm({ ...target, openingId: lastOpeningId.current });
+  }, []);
+  const closePresetForm = (openingId: number) => setPresetForm((current) => (current?.openingId === openingId ? null : current));
+  usePresetDraft(useCallback((draft: PresetDraft) => openPresetForm({ hostId: draft.host_id, original: null, draft }), [openPresetForm]));
   return (
     <div className="ll-window">
       <TitleBar title={t('settings')} />
@@ -37,7 +50,14 @@ export const SettingsWindow = () => {
         <div className="ll-settings-inner">
           <HostSettings hosts={hosts} />
           {hosts.map((host) => (
-            <PresetSettings key={host.id} host={host} title={hosts.length > 1 ? t('presetsOnHost', { host: hostName(t, host) }) : t('presets')} />
+            <PresetSettings
+              key={host.id}
+              host={host}
+              title={hosts.length > 1 ? t('presetsOnHost', { host: hostName(t, host) }) : t('presets')}
+              form={presetForm?.hostId === host.id ? presetForm : null}
+              onOpenForm={openPresetForm}
+              onCloseForm={closePresetForm}
+            />
           ))}
           <GeneralSettings />
         </div>
@@ -227,31 +247,46 @@ const HostRemoveDialog = ({ host, onClose }: { host: HostEntry; onClose: () => v
   );
 };
 
-const PresetSettings = ({ host, title }: { host: HostEntry; title: string }) => {
+const PresetSettings = ({
+  host,
+  title,
+  form,
+  onOpenForm,
+  onCloseForm,
+}: {
+  host: HostEntry;
+  title: string;
+  form: OpenPresetForm | null;
+  onOpenForm: (target: PresetFormTarget) => void;
+  onCloseForm: (openingId: number) => void;
+}) => {
   const t = useTranslate();
-  const [formTarget, setFormTarget] = useState<PresetFormTarget | null>(null);
   const [deletingName, setDeletingName] = useState<string | null>(null);
   const { view } = host;
   const definitions = view.status === 'connected' ? view.snapshot.presets.filter((preset) => preset.is_defined).map((preset) => preset.definition) : [];
+
+  const openForm = (original: PresetDefinition | null) => onOpenForm({ hostId: host.id, original, draft: null });
 
   return (
     <SettingsGroup
       title={title}
       description={t('presetsDescription')}
-      action={<AddButton label={t('presetAdd')} isDisabled={view.status !== 'connected'} onClick={() => setFormTarget({ original: null })} />}
+      action={<AddButton label={t('presetAdd')} isDisabled={view.status !== 'connected'} onClick={() => openForm(null)} />}
     >
       <PresetSettingsBody
         view={view}
         definitions={definitions}
-        onEdit={(definition) => setFormTarget({ original: definition })}
+        onEdit={openForm}
         onDelete={setDeletingName}
       />
-      {formTarget && (
+      {form && (
         <PresetFormDialog
+          key={form.openingId}
           hostId={host.id}
-          original={formTarget.original}
+          original={form.original}
+          draft={form.draft}
           definedNames={definitions.map((definition) => definition.name)}
-          onClose={() => setFormTarget(null)}
+          onClose={() => onCloseForm(form.openingId)}
         />
       )}
       {deletingName !== null && <PresetDeleteDialog hostId={host.id} name={deletingName} onClose={() => setDeletingName(null)} />}

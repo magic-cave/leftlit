@@ -6,8 +6,9 @@
 //! restarts; the recorded leader PID and start time let the next Agent own it again.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
-use std::io;
+use std::fs::{self, File, OpenOptions, Permissions};
+use std::io::{self, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -22,18 +23,22 @@ use leftlit_core::preset::{
 };
 use leftlit_core::protocol::{
     PortConflict, PresetPutRequest, PresetStartRequest, PresetStartResult, PresetStopped,
-    ProtocolError, ProtocolErrorCode, Snapshot, StopOutcome,
+    ProtocolError, ProtocolErrorCode, RunCommand, Snapshot, StopOutcome,
 };
 use rustix::io::Errno;
 use rustix::process::{Pid as GroupId, Signal, kill_process_group, test_kill_process_group};
 use serde::{Deserialize, Serialize};
 
 use crate::observe::live_start_time;
+use crate::run_commands::read_run_commands;
 
 const PRESET_GRACE: Duration = Duration::from_secs(10);
 // Goal: SIGKILL cannot be caught, so this only covers the kernel tearing down a large group.
 const KILL_WAIT: Duration = Duration::from_secs(2);
 const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// A Preset's `env` and command can hold secrets, so a new `presets.toml` is the user's alone.
+const NEW_CONFIG_MODE: u32 = 0o600;
+const PERMISSION_BITS: u32 = 0o777;
 const RUNS_FILE_NAME: &str = "presets.json";
 const FALLBACK_SHELL: &str = "/bin/sh";
 /// `$0` is the user's shell, `$1` the command, `$2` the exit file. The temporary name keeps a
@@ -270,6 +275,12 @@ impl PresetSupervisor {
         self.edit_config(|text| delete_preset(text, name).map_err(refuse_edit))
     }
 
+    /// What the `package.json` of the folder offers as a Preset's command.
+    pub fn run_commands(&self, folder: &str) -> Vec<RunCommand> {
+        let folder = expand_home(folder.trim(), &self.home);
+        read_run_commands(Path::new(&folder), Path::new(&self.home))
+    }
+
     pub fn is_running(&self, name: &str) -> bool {
         lock(&self.runs).get(name).is_some_and(is_alive)
     }
@@ -315,10 +326,7 @@ impl PresetSupervisor {
             fs::create_dir_all(folder)
                 .map_err(|error| uneditable("create the folder of", error))?;
         }
-        let temporary = target.with_extension("toml.tmp");
-        fs::write(&temporary, edited)
-            .and_then(|()| fs::rename(&temporary, &target))
-            .map_err(|error| uneditable("write", error))?;
+        replace_config(&target, &edited).map_err(|error| uneditable("write", error))?;
         drop(definitions);
         self.reload_if_changed();
         Ok(())
@@ -435,6 +443,31 @@ impl PresetSupervisor {
             );
         }
     }
+}
+
+/// Replaces the file in one step and keeps its permissions, so a file the user closed to others
+/// stays closed.
+fn replace_config(target: &Path, text: &str) -> io::Result<()> {
+    let mode = match fs::metadata(target) {
+        Ok(metadata) => metadata.permissions().mode() & PERMISSION_BITS,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => NEW_CONFIG_MODE,
+        Err(error) => return Err(error),
+    };
+    let temporary = target.with_extension("toml.tmp");
+    // One left by an interrupted save would keep the permissions it was made with.
+    match fs::remove_file(&temporary) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(NEW_CONFIG_MODE)
+        .open(&temporary)?;
+    file.write_all(text.as_bytes())?;
+    file.set_permissions(Permissions::from_mode(mode))?;
+    fs::rename(&temporary, target)
 }
 
 fn read_runs(path: &Path) -> BTreeMap<String, RecordedRun> {

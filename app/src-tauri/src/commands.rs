@@ -3,15 +3,17 @@ use std::process::Command;
 use leftlit_core::preset::PresetDefinition;
 use leftlit_core::protocol::{
     PresetName, PresetPutRequest, PresetStartRequest, PresetStartResult, PresetStopped, Reply,
-    Request, StopRequest, Stopped, SweepPlan, SweepRequest, SweepResult, SweepSelection,
+    Request, RunCommand, RunCommandsRequest, StopRequest, Stopped, SweepPlan, SweepRequest,
+    SweepResult, SweepSelection,
 };
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State, Window};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
 
 use crate::host::{HostEntry, LogEvent, RequestFailure};
 use crate::host_config::RemoteHostConfig;
 use crate::hosts::{self, HostChangeFailure, Hosts};
 use crate::log_follow::LogFollows;
+use crate::preset_handoff::{PRESET_DRAFT_EVENT, PresetDraft, PresetHandoff};
 use crate::{login_item, popover, remote_install, windows};
 
 const FALLBACK_LOCALE: &str = "en";
@@ -182,6 +184,43 @@ pub async fn delete_preset(
         Reply::PresetDeleted(_) => Ok(()),
         other => Err(RequestFailure::unexpected(&other)),
     }
+}
+
+/// What the `package.json` of a folder on the Host offers as a Preset's command.
+#[tauri::command]
+pub async fn read_run_commands(
+    hosts: State<'_, Hosts>,
+    host_id: String,
+    folder: String,
+) -> Result<Vec<RunCommand>, RequestFailure> {
+    match hosts
+        .get(&host_id)?
+        .ask(Request::RunCommands(RunCommandsRequest { folder }))
+        .await?
+    {
+        Reply::RunCommands(commands) => Ok(commands),
+        other => Err(RequestFailure::unexpected(&other)),
+    }
+}
+
+/// Opens the settings window on the form for a new Preset, filled from `draft`; nothing is saved
+/// until the user does.
+#[tauri::command]
+pub fn open_preset_form(
+    app: AppHandle,
+    handoff: State<'_, PresetHandoff>,
+    draft: PresetDraft,
+) -> Result<(), String> {
+    handoff.put(draft);
+    windows::open_settings(&app)
+        .map_err(|error| format!("cannot open the settings window: {error}"))?;
+    app.emit(PRESET_DRAFT_EVENT, ())
+        .map_err(|error| format!("cannot tell the settings window about the Preset: {error}"))
+}
+
+#[tauri::command]
+pub fn take_preset_draft(handoff: State<'_, PresetHandoff>) -> Option<PresetDraft> {
+    handoff.take()
 }
 
 /// Sends the last `lines` lines, then each new batch, to `on_event` until the window closes,

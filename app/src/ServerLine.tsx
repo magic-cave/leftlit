@@ -2,11 +2,12 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { useToast } from '@astryxdesign/core/Toast';
 import { useState } from 'react';
-import { stopServer } from './agent';
+import { openPresetForm, stopServer } from './agent';
 import { formatBytes, formatUptime, serverLabel, shortenPath, uptimeSeconds } from './format';
 import { useScopedHost } from './hostScope';
 import { useLocale, useTranslate } from './i18n';
 import { AllPorts, Line, LineDetail, Ports, SmallButton } from './PopoverLine';
+import { draftFromServer } from './presetDraft.ts';
 import type { Server } from './protocol/Server';
 import type { Snapshot } from './protocol/Snapshot';
 import { describeFailure } from './requestFailure';
@@ -43,6 +44,9 @@ export const ServerLine = ({ server, snapshot, groupMember }: { server: Server; 
       .then(() => navigator.clipboard.writeText(details))
       .catch((error: unknown) => console.error(t('copyFailed'), error));
   };
+
+  const saveAsPreset = () =>
+    void openPresetForm(draftFromServer(host.id, server, snapshot)).catch((error: unknown) => console.error('Opening the Preset form failed:', error));
 
   const stop = async () => {
     const params = { project: label, pid: server.pid };
@@ -90,6 +94,7 @@ export const ServerLine = ({ server, snapshot, groupMember }: { server: Server; 
             <>
               <LocalhostButtons ports={server.ports} loopbackPorts={server.loopback_only_ports} />
               <SmallButton label={t('copy')} onClick={copy} />
+              {server.role === 'leftover' && <SmallButton label={t('presetSaveServer')} onClick={saveAsPreset} />}
               {isStoppable && <SmallButton label={t('stop')} onClick={() => void stop()} />}
             </>
           }

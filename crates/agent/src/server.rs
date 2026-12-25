@@ -10,8 +10,8 @@ use leftlit_core::classify::build_snapshot;
 use leftlit_core::observation::HostSample;
 use leftlit_core::protocol::{
     AgentHello, AgentMessage, ClientMessage, LogLines, LogTailRequest, PROTOCOL_VERSION,
-    PresetName, ProtocolError, ProtocolErrorCode, Reply, Request, Snapshot, decode_line,
-    encode_line,
+    PresetName, ProtocolError, ProtocolErrorCode, Reply, Request, RunCommandsRequest, Snapshot,
+    decode_line, encode_line,
 };
 use leftlit_core::sweep::plan_sweep;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -433,6 +433,15 @@ async fn answer_request(request: Request, services: &Services) -> Reply {
                 Reply::PresetDeleted,
             )
         }
+        Request::RunCommands(RunCommandsRequest { folder }) => to_reply(
+            tokio::task::spawn_blocking(move || presets.run_commands(&folder))
+                .await
+                .map_err(|error| ProtocolError {
+                    code: ProtocolErrorCode::AgentFailure,
+                    message: format!("reading the run commands failed: {error}"),
+                }),
+            Reply::RunCommands,
+        ),
         // Constraint: answer_connection turns log_tail into a stream before it gets here.
         Request::LogTail(_) => Reply::Error(ProtocolError {
             code: ProtocolErrorCode::AgentFailure,

@@ -5,6 +5,7 @@ mod logs;
 mod observe;
 mod presets;
 mod project;
+mod run_commands;
 mod server;
 mod stop;
 

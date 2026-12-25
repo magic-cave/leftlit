@@ -14,6 +14,10 @@
 // `&tunnel=` puts n97's foresight, which listens inside its Host only, in a tunnel that is `open`, open
 // on another number (`elsewhere`), `opening` or `failed`; opening any other port on localhost then ends
 // the same way. Without it nothing is connected yet, and opening one works.
+// `&presets=none` leaves every Host without a Preset, and `&servers=none` without a server too. "Save as Preset"
+// and the button of a Host without Presets lead to the settings window with its form open. There, docs-site,
+// market/apps/web and n97's foresight have run commands in their folders; the other folders have none.
+// `leftlitFixture.handOver(draft)` hands a draft to a settings window that is open already.
 (() => {
   const MEGABYTE = 1024 * 1024;
   const SAMPLED_AT_MS = Date.now();
@@ -22,6 +26,9 @@
   const HOUR = 3600;
   const LOCAL_HOST_ID = 'local';
   const HOSTS_VIEW_EVENT = 'hosts-view';
+  const PRESET_DRAFT_EVENT = 'preset-draft';
+  /** Outlives the page, as opening another window loads a new one here. */
+  const PRESET_DRAFT_KEY = 'leftlit-review-preset-draft';
 
   const query = new URLSearchParams(window.location.search);
   const windowLabel = query.get('window') ?? 'popover';
@@ -34,7 +41,9 @@
   const failingPreset = query.get('failing');
   const exitCode = query.get('exit') === 'unknown' ? null : Number(query.get('exit') ?? 1);
   const logCase = query.get('log');
-  const KEPT_QUERY_KEYS = ['locale', 'hosts', 'conflict', 'shifted', 'blocker', 'tunnel', 'failing', 'exit', 'log'];
+  const hasNoServers = query.get('servers') === 'none';
+  const hasNoPresets = hasNoServers || query.get('presets') === 'none';
+  const KEPT_QUERY_KEYS = ['locale', 'hosts', 'conflict', 'shifted', 'blocker', 'tunnel', 'failing', 'exit', 'log', 'presets', 'servers'];
 
   /** A repository in `~/dev` on its default branch, unless a case says otherwise. */
   const project = ({ repository, path = null, branch = 'main', isWorktree = false, isDefaultBranch = branch === 'main' }) => ({
@@ -264,6 +273,15 @@
     return isFreeAgain ? withoutServer(shifted, BLOCKER_PID) : shifted;
   };
 
+  const withoutPresets = (current) =>
+    rebuild(current, { servers: current.servers.filter((each) => each.role === 'hidden' || (each.role === 'leftover' && !hasNoServers)), presets: [] });
+
+  if (hasNoPresets) {
+    for (const { view } of hosts) {
+      if (view.status === 'connected') view.snapshot = withoutPresets(view.snapshot);
+    }
+  }
+
   const withFailingRun = (current, name) => (findPreset(current, name).pid === null ? withRun(current, name, MINUTE) : current);
 
   for (const [name, applyCase] of [[conflictPreset, withConflict], [shiftedPreset, withShift], [failingPreset, withFailingRun]]) {
@@ -340,6 +358,36 @@
     };
     changeHost(hostId, (current) => rebuild(current, { presets: originalName === null ? [...current.presets, added] : current.presets.map(edit) }));
     return null;
+  };
+
+  /** Working folders with a `package.json`, by the command that runs their scripts, in the Agent's order. */
+  const RUN_COMMANDS = {
+    '~/dev/docs-site': { dev: 'npm run dev', start: 'npm run start', build: 'npm run build', lint: 'npm run lint' },
+    '~/dev/market/apps/web': {
+      dev: 'pnpm dev',
+      preview: 'pnpm preview',
+      'dev:mock': 'pnpm run dev:mock',
+      build: 'pnpm run build',
+      'codegen:graphql': 'pnpm run codegen:graphql',
+      lint: 'pnpm run lint',
+      test: 'pnpm run test',
+      typecheck: 'pnpm run typecheck',
+    },
+    '~/dev/foresight': { dev: 'pnpm dev', build: 'pnpm run build' },
+  };
+
+  const readRunCommands = ({ hostId, folder }) => {
+    const home = findSnapshot(hostId)?.home;
+    const scripts = RUN_COMMANDS[folder.replace(home, '~')] ?? {};
+    return Object.entries(scripts).map(([script, command]) => ({ script, command }));
+  };
+
+  const putPresetDraft = (draft) => window.sessionStorage.setItem(PRESET_DRAFT_KEY, JSON.stringify(draft));
+
+  const takePresetDraft = () => {
+    const draft = window.sessionStorage.getItem(PRESET_DRAFT_KEY);
+    window.sessionStorage.removeItem(PRESET_DRAFT_KEY);
+    return JSON.parse(draft);
   };
 
   const ESCAPE = '\u001b';
@@ -445,6 +493,12 @@
     restart_preset: restartPreset,
     stop_preset: stopPreset,
     save_preset: savePreset,
+    read_run_commands: readRunCommands,
+    open_preset_form: ({ draft }) => {
+      putPresetDraft(draft);
+      openWindow({ window: 'settings' });
+    },
+    take_preset_draft: takePresetDraft,
     open_port_on_localhost: openPortOnLocalhost,
     close_tunnel: ({ hostId, port }) => void setTunnel(hostId, port, null),
     open_table_window: () => openWindow({ window: 'table' }),
@@ -471,13 +525,20 @@
   };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: (_event, eventId) => void eventHandlers.delete(eventId) };
 
-  /** Re-sends the Hosts to every window listener, for trying a changed view from the console. A copy, as a real event delivers fresh objects. */
+  const emitEvent = (name, payload) => {
+    for (const [handler, event] of eventHandlers) {
+      if (event === name) callbacks.get(handler)?.({ event, id: handler, payload });
+    }
+  };
+
   window.leftlitFixture = {
     hosts,
-    emitHosts: () => {
-      for (const [handler, event] of eventHandlers) {
-        if (event === HOSTS_VIEW_EVENT) callbacks.get(handler)?.({ event, id: handler, payload: structuredClone(hosts) });
-      }
+    /** Re-sends the Hosts to every window listener, for trying a changed view from the console. A copy, as a real event delivers fresh objects. */
+    emitHosts: () => emitEvent(HOSTS_VIEW_EVENT, structuredClone(hosts)),
+    /** What the popover does while the settings window is open. */
+    handOver: (draft) => {
+      putPresetDraft(draft);
+      emitEvent(PRESET_DRAFT_EVENT, null);
     },
   };
 })();

@@ -1,9 +1,11 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { HostEntry } from './host/HostEntry';
 import type { LogEvent } from './host/LogEvent';
+import type { PresetDraft } from './host/PresetDraft';
 import type { PresetDefinition } from './protocol/PresetDefinition';
 import type { PresetStartResult } from './protocol/PresetStartResult';
 import type { PresetStopped } from './protocol/PresetStopped';
+import type { RunCommand } from './protocol/RunCommand';
 import type { StopRequest } from './protocol/StopRequest';
 import type { Stopped } from './protocol/Stopped';
 import type { SweepPlan } from './protocol/SweepPlan';
@@ -29,6 +31,12 @@ export const stopPreset = (hostId: string, name: string) => invoke<PresetStopped
 export const savePreset = (hostId: string, originalName: string | null, definition: PresetDefinition) =>
   invoke<void>('save_preset', { hostId, originalName, definition });
 export const deletePreset = (hostId: string, name: string) => invoke<void>('delete_preset', { hostId, name });
+/** What the `package.json` of a folder on the Host offers as a Preset's command; empty without one. Rejects with a `RequestFailure`. */
+export const readRunCommands = (hostId: string, folder: string) => invoke<RunCommand[]>('read_run_commands', { hostId, folder });
+/** Opens the settings window on the form for a new Preset, filled from `draft`. */
+export const openPresetForm = (draft: PresetDraft) => invoke<void>('open_preset_form', { draft });
+/** The draft the settings window was opened for, handed over once. */
+export const takePresetDraft = () => invoke<PresetDraft | null>('take_preset_draft');
 export const planSweep = (hostId: string, selection: SweepSelection) => invoke<SweepPlan>('plan_sweep', { hostId, selection });
 export const sweep = (hostId: string, targets: StopRequest[]) => invoke<SweepResult>('sweep', { hostId, targets });
 /**

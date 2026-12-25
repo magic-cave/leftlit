@@ -223,6 +223,13 @@ impl Host {
         result.map_err(RequestFailure::from)
     }
 
+    /// Sends a request that changes nothing on the Host, on a connection of its own.
+    pub async fn ask(&self, request: Request) -> Result<Reply, RequestFailure> {
+        self.check_registration()?;
+        let mut session = self.transport.open().await?;
+        Ok(with_timeout(session.request(request)).await?)
+    }
+
     /// Opens a connection of its own for the log, so polling and changes go on beside it.
     pub async fn open_log(
         &self,
@@ -605,7 +612,9 @@ pub async fn poll_forever(host: Arc<Host>, viewing: Arc<Viewing>, on_change: OnC
 #[cfg(test)]
 mod tests {
     use leftlit_core::preset::PresetDefinition;
-    use leftlit_core::protocol::{PresetPutRequest, PresetStartRequest, PresetState};
+    use leftlit_core::protocol::{
+        PresetPutRequest, PresetStartRequest, PresetState, RunCommand, RunCommandsRequest,
+    };
     use tokio::net::{UnixListener, UnixStream};
     use tokio::sync::mpsc;
 
@@ -699,6 +708,36 @@ mod tests {
         let failure = host.read_log_tail("missing".into(), 2).await.unwrap_err();
 
         assert_eq!(failure.code, Some(ProtocolErrorCode::PresetNotFound));
+    }
+
+    #[tokio::test]
+    async fn asking_a_remote_host_reads_the_run_commands_of_a_folder() {
+        let agent = TestAgent::start();
+        let folder = agent.config.path();
+        std::fs::write(
+            folder.join("package.json"),
+            r#"{"scripts": {"dev": "vite"}}"#,
+        )
+        .unwrap();
+        let host = Host::new(
+            "remote".into(),
+            None,
+            Box::new(agent.bridge()),
+            AgentSetup::Manual,
+        );
+
+        let reply = host
+            .ask(Request::RunCommands(RunCommandsRequest {
+                folder: folder.display().to_string(),
+            }))
+            .await
+            .unwrap();
+
+        let expected = RunCommand {
+            script: "dev".into(),
+            command: "npm run dev".into(),
+        };
+        assert_eq!(reply, Reply::RunCommands(vec![expected]));
     }
 
     #[tokio::test]
