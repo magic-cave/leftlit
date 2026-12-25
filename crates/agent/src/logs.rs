@@ -37,8 +37,9 @@ struct OpenLog {
 }
 
 impl LogFollower {
-    /// Returns the last `lines` complete lines of the log; none when the Preset never started.
-    pub fn open(path: PathBuf, lines: u32) -> io::Result<(Self, LogLines)> {
+    /// Returns the last `lines` lines of the log; none when the Preset never started. A last line
+    /// without a line break waits for its rest while the Preset runs, and counts once it ended.
+    pub fn open(path: PathBuf, lines: u32, is_running: bool) -> io::Result<(Self, LogLines)> {
         let mut follower = Self { path, open: None };
         let Some(mut log) = follower.open_current(false)? else {
             return Ok((follower, no_lines()));
@@ -58,6 +59,9 @@ impl LogFollower {
             &bytes[..]
         };
         let mut all = split_lines(complete, &mut log.partial);
+        if !is_running {
+            all.extend(log.flush_partial());
+        }
         let keep = all.len().min(lines.min(MAX_TAIL_LINES) as usize);
         let tail = all.split_off(all.len() - keep);
         follower.open = Some(log);
@@ -148,7 +152,7 @@ impl OpenLog {
         Ok(LogLines { lines, is_new_run })
     }
 
-    /// The old run's last line, when it ended without a line break.
+    /// An ended run's last line, when it ended without a line break.
     fn flush_partial(&mut self) -> Option<String> {
         (!self.partial.is_empty()).then(|| decode_line(&std::mem::take(&mut self.partial)))
     }
@@ -237,15 +241,25 @@ mod tests {
     fn first_reply_holds_only_the_last_complete_lines() {
         let log = Log::new("one\ntwo\nthree\nhalf");
 
-        let (_, first) = LogFollower::open(log.path.clone(), 2).unwrap();
+        let (_, first) = LogFollower::open(log.path.clone(), 2, true).unwrap();
 
         assert_eq!(lines(&first), ["two", "three"]);
     }
 
     #[test]
+    fn first_reply_for_an_ended_run_holds_its_last_line_without_a_break() {
+        let log = Log::new("one\ntwo\nfatal: no config");
+
+        let (mut follower, first) = LogFollower::open(log.path.clone(), 2, false).unwrap();
+
+        assert_eq!(lines(&first), ["two", "fatal: no config"]);
+        assert!(follower.read_new().unwrap().is_empty());
+    }
+
+    #[test]
     fn a_line_is_sent_once_its_break_arrives() {
         let log = Log::new("one\nha");
-        let (mut follower, _) = LogFollower::open(log.path.clone(), 10).unwrap();
+        let (mut follower, _) = LogFollower::open(log.path.clone(), 10, true).unwrap();
 
         log.append("lf\r\ntwo\n");
         let batches = follower.read_new().unwrap();
@@ -258,7 +272,7 @@ mod tests {
     #[test]
     fn a_new_run_finishes_the_old_file_then_starts_the_new_one() {
         let log = Log::new("old\n");
-        let (mut follower, _) = LogFollower::open(log.path.clone(), 10).unwrap();
+        let (mut follower, _) = LogFollower::open(log.path.clone(), 10, true).unwrap();
         log.append("last words\nno break");
 
         log.start_new_run("fresh\n");
@@ -274,7 +288,7 @@ mod tests {
     #[test]
     fn a_new_run_still_empty_when_noticed_marks_its_first_lines() {
         let log = Log::new("old\n");
-        let (mut follower, _) = LogFollower::open(log.path.clone(), 10).unwrap();
+        let (mut follower, _) = LogFollower::open(log.path.clone(), 10, true).unwrap();
 
         log.start_new_run("");
         let while_empty = follower.read_new().unwrap();
@@ -293,7 +307,7 @@ mod tests {
     fn a_log_that_appears_later_is_followed_from_its_start() {
         let log = Log::new("");
         fs::remove_file(&log.path).unwrap();
-        let (mut follower, first) = LogFollower::open(log.path.clone(), 10).unwrap();
+        let (mut follower, first) = LogFollower::open(log.path.clone(), 10, true).unwrap();
         assert!(first.lines.is_empty());
 
         fs::write(&log.path, "booting\n").unwrap();
@@ -305,7 +319,7 @@ mod tests {
     #[test]
     fn a_truncated_log_is_read_again_from_the_start() {
         let log = Log::new("a long first line\n");
-        let (mut follower, _) = LogFollower::open(log.path.clone(), 10).unwrap();
+        let (mut follower, _) = LogFollower::open(log.path.clone(), 10, true).unwrap();
 
         fs::write(&log.path, "short\n").unwrap();
         let batches = follower.read_new().unwrap();

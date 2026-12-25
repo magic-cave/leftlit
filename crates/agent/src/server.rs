@@ -284,13 +284,16 @@ async fn start_log_follow(
 > {
     let path = presets.log_path(&request.name)?;
     let lines = request.lines;
-    let (follower, first) = tokio::task::spawn_blocking(move || LogFollower::open(path, lines))
-        .await
-        .map_err(|error| ProtocolError {
-            code: ProtocolErrorCode::AgentFailure,
-            message: format!("the log task failed: {error}"),
-        })?
-        .map_err(unreadable_log)?;
+    // Constraint: checked before the log is read, so an ended run has written all of it by then.
+    let is_running = presets.is_running(&request.name);
+    let (follower, first) =
+        tokio::task::spawn_blocking(move || LogFollower::open(path, lines, is_running))
+            .await
+            .map_err(|error| ProtocolError {
+                code: ProtocolErrorCode::AgentFailure,
+                message: format!("the log task failed: {error}"),
+            })?
+            .map_err(unreadable_log)?;
     let (sender, receiver) = async_mpsc::channel(LOG_BATCH_BACKLOG);
     thread::spawn(move || follow_log_file(follower, &sender));
     Ok((first, receiver))

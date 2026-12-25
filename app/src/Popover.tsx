@@ -10,6 +10,7 @@ import { hostName } from './hostScope';
 import { HostTabs } from './HostTabs';
 import { useTranslate } from './i18n';
 import { connectedSnapshot, PopoverSummary } from './PopoverSummary';
+import { PresetRowsScope } from './presetRowScope';
 import type { SweepSelection } from './protocol/SweepSelection';
 import { useSweep } from './SweepDialog';
 import { useHosts } from './useHosts';
@@ -66,16 +67,18 @@ export const Popover = () => {
         <HostTabs hosts={hosts} selectedId={selectedHost.id} onSelect={setSelectedHostId} tabId={tabId} panelId={panelId} />
       )}
       <div className="ll-popover-scroll">
-        {selectedHost && (
-          <HostPanel
-            key={selectedHost.id}
-            id={panelId}
-            tabId={hasTabs ? tabId(selectedHost.id) : undefined}
-            host={selectedHost}
-            isShowingAll={isShowingAll}
-            onSweep={(selection) => beginSweep([{ hostId: selectedHost.id, hostName: hostName(t, selectedHost), selection }])}
-          />
-        )}
+        <PresetRowsScope hosts={hosts}>
+          {selectedHost && (
+            <HostPanel
+              key={selectedHost.id}
+              id={panelId}
+              tabId={hasTabs ? tabId(selectedHost.id) : undefined}
+              host={selectedHost}
+              isShowingAll={isShowingAll}
+              onSweep={(selection) => beginSweep([{ hostId: selectedHost.id, hostName: hostName(t, selectedHost), selection }])}
+            />
+          )}
+        </PresetRowsScope>
       </div>
       <footer className="ll-popover-footer">
         <Button

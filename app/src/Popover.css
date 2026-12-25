@@ -66,6 +66,9 @@
 .ll-detail-ports .ll-ports { justify-content: flex-start; flex-wrap: wrap; }
 .ll-detail-note { display: flex; align-items: flex-start; gap: 6px; margin-block-start: 6px; color: var(--color-text-primary); }
 .ll-detail-note > svg { flex: 0 0 auto; margin-block-start: 1px; }
+/* The end of a failed Preset's log: a few lines at a time, so the row leaves room for the rest of the list. */
+.ll-failure-log { max-block-size: 112px; margin-block-start: 6px; padding: 6px 8px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--color-border); border-radius: var(--radius-inner); font-family: var(--font-family-code); font-size: 11px; color: var(--color-text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ll-failure-log:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 .ll-detail-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 8px; }
 
 /* An opened Duplicate group: its members hang under it on a thin line. */

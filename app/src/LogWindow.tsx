@@ -6,6 +6,7 @@ import { Stack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { followLog, unfollowLog } from './agent';
+import { stripEscapeCodes } from './escapeCodes.ts';
 import type { LogEvent } from './host/LogEvent';
 import { useTranslate } from './i18n';
 import type { LogLines } from './protocol/LogLines';
@@ -79,7 +80,8 @@ const useLogFollow = ({ hostId, presetName, attempt }: { hostId: string; presetN
         return;
       }
       const segmentId = nextSegmentId++;
-      setSegments((current) => appendBatch({ segments: current, batch: event.data, segmentId }));
+      const batch = { ...event.data, lines: event.data.lines.map(stripEscapeCodes) };
+      setSegments((current) => appendBatch({ segments: current, batch, segmentId }));
       setStatus({ kind: 'following' });
     };
 

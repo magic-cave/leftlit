@@ -5,7 +5,7 @@
 //! file, so the server neither depends on the Agent's pipes nor dies of SIGPIPE when the Agent
 //! restarts; the recorded leader PID and start time let the next Agent own it again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -52,12 +52,15 @@ struct RecordedRun {
 }
 
 impl RecordedRun {
-    fn to_sample_run(&self, exit_code: Option<i32>) -> PresetRun {
+    fn to_sample_run(&self, read_exit_code: impl FnOnce() -> Option<i32>) -> PresetRun {
+        // Constraint: checked before the exit code is read. The leader writes the code and then
+        // exits, so the other order can miss the code of a run that ends in between.
+        let is_group_alive = group_id(self.leader_pid).is_ok_and(is_group_alive);
         PresetRun {
             leader_pid: self.leader_pid,
             started_at: self.started_at,
-            exit_code,
-            is_group_alive: group_id(self.leader_pid).is_ok_and(is_group_alive),
+            exit_code: read_exit_code(),
+            is_group_alive,
         }
     }
 }
@@ -77,6 +80,9 @@ pub struct PresetSupervisor {
     home: String,
     definitions: Mutex<Definitions>,
     runs: Mutex<BTreeMap<String, RecordedRun>>,
+    /// Presets being stopped. Their processes are gone a moment before their run is removed, and
+    /// a sample taken in between must not report a server the user stopped as one that exited.
+    stopping: Mutex<BTreeSet<String>>,
 }
 
 impl PresetSupervisor {
@@ -87,6 +93,7 @@ impl PresetSupervisor {
             logs_dir: state_dir.join("logs"),
             exits_dir: state_dir.join("exits"),
             runs: Mutex::new(read_runs(&runs_path)),
+            stopping: Mutex::new(BTreeSet::new()),
             runs_path,
             home,
             definitions: Mutex::new(Definitions {
@@ -134,12 +141,16 @@ impl PresetSupervisor {
     pub fn samples(&self) -> (Vec<PresetSample>, Option<String>) {
         let definitions = lock(&self.definitions);
         let runs = lock(&self.runs);
-        let sample_run =
-            |run: &RecordedRun| run.to_sample_run(self.read_exit_code(&run.definition.name));
+        let sample_run = |run: &RecordedRun| {
+            let name = &run.definition.name;
+            let sampled = run.to_sample_run(|| self.read_exit_code(name));
+            let is_stopped = !sampled.is_group_alive && lock(&self.stopping).contains(name);
+            (!is_stopped).then_some(sampled)
+        };
         let defined = definitions.presets.iter().map(|definition| PresetSample {
             definition: definition.clone(),
             is_defined: true,
-            run: runs.get(&definition.name).map(sample_run),
+            run: runs.get(&definition.name).and_then(sample_run),
         });
         let undefined = runs
             .iter()
@@ -149,10 +160,12 @@ impl PresetSupervisor {
                     .iter()
                     .any(|definition| &definition.name == *name)
             })
-            .map(|(_, run)| PresetSample {
-                definition: run.definition.clone(),
-                is_defined: false,
-                run: Some(sample_run(run)),
+            .filter_map(|(_, run)| {
+                Some(PresetSample {
+                    definition: run.definition.clone(),
+                    is_defined: false,
+                    run: Some(sample_run(run)?),
+                })
             });
         (
             defined.chain(undefined).collect(),
@@ -194,6 +207,13 @@ impl PresetSupervisor {
 
     /// Blocks up to the grace period plus the SIGKILL wait.
     pub fn stop(&self, name: &str) -> Result<PresetStopped, ProtocolError> {
+        lock(&self.stopping).insert(name.to_string());
+        let result = self.stop_run(name);
+        lock(&self.stopping).remove(name);
+        result
+    }
+
+    fn stop_run(&self, name: &str) -> Result<PresetStopped, ProtocolError> {
         let Some(run) = lock(&self.runs).get(name).cloned() else {
             return Err(refuse(
                 ProtocolErrorCode::PresetNotRunning,
@@ -248,6 +268,10 @@ impl PresetSupervisor {
 
     pub fn delete(&self, name: &str) -> Result<(), ProtocolError> {
         self.edit_config(|text| delete_preset(text, name).map_err(refuse_edit))
+    }
+
+    pub fn is_running(&self, name: &str) -> bool {
+        lock(&self.runs).get(name).is_some_and(is_alive)
     }
 
     /// The log of a Preset that is defined or has a recorded run.
@@ -551,4 +575,77 @@ fn refuse_edit(error: PresetEditError) -> ProtocolError {
 
 fn refuse(code: ProtocolErrorCode, message: String) -> ProtocolError {
     ProtocolError { code, message }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use leftlit_core::protocol::MemorySummary;
+
+    use super::*;
+
+    fn empty_snapshot() -> Snapshot {
+        Snapshot {
+            sampled_at_ms: 1,
+            home: String::new(),
+            sampling_error: None,
+            servers: Vec::new(),
+            presets: Vec::new(),
+            preset_config_error: None,
+            duplicate_groups: Vec::new(),
+            summary: MemorySummary {
+                server_count: 0,
+                preset_bytes: 0,
+                leftover_bytes: 0,
+                duplicate_bytes: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn a_preset_the_user_stops_is_never_sampled_as_exited() {
+        let config = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let home = config.path().display().to_string();
+        fs::write(
+            paths::presets_path(config.path()),
+            "[[preset]]\nname = \"web\"\ncommand = \"sleep 30\"\ncwd = \"~/\"\n",
+        )
+        .unwrap();
+        let supervisor = PresetSupervisor::new(config.path(), state.path(), home);
+        let request = PresetStartRequest {
+            name: "web".into(),
+            is_port_conflict_accepted: false,
+        };
+        assert!(
+            supervisor
+                .start(&request, &empty_snapshot())
+                .unwrap()
+                .is_started
+        );
+        let is_stopped = AtomicBool::new(false);
+
+        let exited_samples = thread::scope(|scope| {
+            let sampling = scope.spawn(|| {
+                let mut exited = 0;
+                while !is_stopped.load(Ordering::Relaxed) {
+                    let (presets, _) = supervisor.samples();
+                    exited += presets
+                        .iter()
+                        .filter_map(|preset| preset.run.as_ref())
+                        .filter(|run| !run.is_group_alive)
+                        .count();
+                }
+                exited
+            });
+            let stopped = supervisor.stop("web");
+            is_stopped.store(true, Ordering::Relaxed);
+            stopped.unwrap();
+            sampling.join().unwrap()
+        });
+
+        assert_eq!(exited_samples, 0);
+        assert!(supervisor.samples().0[0].run.is_none());
+    }
 }

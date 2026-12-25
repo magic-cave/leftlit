@@ -214,6 +214,17 @@ pub fn unfollow_log(window: Window, follows: State<'_, LogFollows>) {
     follows.stop(window.label());
 }
 
+/// Reads the last `lines` lines once, for a window that does not follow the log.
+#[tauri::command]
+pub async fn read_log_tail(
+    hosts: State<'_, Hosts>,
+    host_id: String,
+    name: String,
+    lines: u32,
+) -> Result<Vec<String>, RequestFailure> {
+    hosts.get(&host_id)?.read_log_tail(name, lines).await
+}
+
 /// Lists what a Sweep would stop and the memory it frees; stops nothing.
 #[tauri::command]
 pub async fn plan_sweep(

@@ -8,6 +8,9 @@
 // running on other ports than expected. `&blocker=` says who holds the expected ports in both cases:
 // `leftover` (default), `hidden` (Leftlit does not stop it), `preset` (another running Preset of the
 // Host) or `none` (free again). Stopping, starting and saving Presets change what the windows show.
+// `&failing=<preset>` shows that Preset running and ends it a moment later, and again each time it is
+// started; `&exit=` is its exit code: 1 (default), 0 or `unknown` (forced to end). `&log=` makes the log
+// of a Preset that ended `empty` or `unreadable`; without it the lines hold the colour codes a real tool writes.
 // `&tunnel=` puts n97's foresight, which listens inside its Host only, in a tunnel that is `open`, open
 // on another number (`elsewhere`), `opening` or `failed`; opening any other port on localhost then ends
 // the same way. Without it nothing is connected yet, and opening one works.
@@ -28,7 +31,10 @@
   const shiftedPreset = query.get('shifted');
   const blockerKind = query.get('blocker') ?? 'leftover';
   const tunnelCase = query.get('tunnel');
-  const KEPT_QUERY_KEYS = ['locale', 'hosts', 'conflict', 'shifted', 'blocker', 'tunnel'];
+  const failingPreset = query.get('failing');
+  const exitCode = query.get('exit') === 'unknown' ? null : Number(query.get('exit') ?? 1);
+  const logCase = query.get('log');
+  const KEPT_QUERY_KEYS = ['locale', 'hosts', 'conflict', 'shifted', 'blocker', 'tunnel', 'failing', 'exit', 'log'];
 
   /** A repository in `~/dev` on its default branch, unless a case says otherwise. */
   const project = ({ repository, path = null, branch = 'main', isWorktree = false, isDefaultBranch = branch === 'main' }) => ({
@@ -71,7 +77,7 @@
 
   const sumMegabytes = (servers) => servers.reduce((total, each) => total + each.memory_bytes, 0);
 
-  const snapshot = ({ home, servers, presets, duplicateGroups, samplingError = null, presetConfigError = null }) => {
+  const snapshot = ({ sampledAtMs = SAMPLED_AT_MS, home, servers, presets, duplicateGroups, samplingError = null, presetConfigError = null }) => {
     const byPid = new Map(servers.map((each) => [each.pid, each]));
     const groups = duplicateGroups.map(({ cwd, pids }) => ({
       cwd,
@@ -81,7 +87,7 @@
     const duplicateBytes = groups.reduce((total, group) => total + group.redundant_memory_bytes, 0);
     const shown = servers.filter((each) => each.role !== 'hidden');
     return {
-      sampled_at_ms: SAMPLED_AT_MS,
+      sampled_at_ms: sampledAtMs,
       home,
       sampling_error: samplingError,
       servers,
@@ -188,26 +194,27 @@
 
   const BLOCKER_PID = 40877;
   const TUNNEL_OPENING_MS = 900;
+  const FAILING_RUN_MS = 1500;
   let nextRunPid = 60001;
 
   const findPreset = (current, name) => current.presets.find((each) => each.definition.name === name);
 
-  /** The same Host after its servers or Presets changed: groups and totals follow. */
+  /** The same Host sampled again after its servers or Presets changed: groups and totals follow. */
   const rebuild = (current, { servers = current.servers, presets = current.presets }) => {
     const pids = new Set(servers.map((each) => each.pid));
     const duplicateGroups = current.duplicate_groups
       .map((group) => ({ cwd: group.cwd, pids: group.pids.filter((pid) => pids.has(pid)) }))
       .filter((group) => group.pids.length > 1);
-    return snapshot({ home: current.home, servers, presets, duplicateGroups });
+    return snapshot({ sampledAtMs: current.sampled_at_ms + 1, home: current.home, servers, presets, duplicateGroups });
   };
 
   const withPreset = (current, name, change) =>
     current.presets.map((each) => (each.definition.name === name ? { ...each, ...change } : each));
 
-  const withoutRun = (current, name) =>
+  const withoutRun = (current, name, state = { state: 'stopped' }) =>
     rebuild(current, {
       servers: current.servers.filter((each) => each.preset !== name),
-      presets: withPreset(current, name, { state: { state: 'stopped' }, pid: null, ports: [], memory_bytes: 0 }),
+      presets: withPreset(current, name, { state, pid: null, ports: [], memory_bytes: 0 }),
     });
 
   /** Runs the Preset; each expected port someone else holds moves up to the next free one, as Vite does. */
@@ -257,7 +264,9 @@
     return isFreeAgain ? withoutServer(shifted, BLOCKER_PID) : shifted;
   };
 
-  for (const [name, applyCase] of [[conflictPreset, withConflict], [shiftedPreset, withShift]]) {
+  const withFailingRun = (current, name) => (findPreset(current, name).pid === null ? withRun(current, name, MINUTE) : current);
+
+  for (const [name, applyCase] of [[conflictPreset, withConflict], [shiftedPreset, withShift], [failingPreset, withFailingRun]]) {
     for (const { view } of hosts) {
       if (view.status === 'connected' && findPreset(view.snapshot, name)) view.snapshot = applyCase(view.snapshot, name);
     }
@@ -270,6 +279,14 @@
     window.leftlitFixture.emitHosts();
   };
 
+  const endRunSoon = (hostId, name) => {
+    const { pid } = findPreset(findSnapshot(hostId), name);
+    setTimeout(() => {
+      const isSameRun = findPreset(findSnapshot(hostId), name).pid === pid;
+      if (isSameRun) changeHost(hostId, (current) => withoutRun(current, name, { state: 'exited', code: exitCode }));
+    }, FAILING_RUN_MS);
+  };
+
   const startPreset = ({ hostId, name, isPortConflictAccepted }) => {
     const current = findSnapshot(hostId);
     const expectedPorts = findPreset(current, name).definition.ports;
@@ -278,6 +295,7 @@
       .flatMap((each) => each.ports.filter((port) => expectedPorts.includes(port)).map((port) => ({ port, pid: each.pid, name: each.name })));
     const isStarted = conflicts.length === 0 || isPortConflictAccepted;
     if (isStarted) changeHost(hostId, (latest) => withRun(latest, name, 0));
+    if (isStarted && name === failingPreset) endRunSoon(hostId, name);
     return { name, is_started: isStarted, port_conflicts: conflicts };
   };
 
@@ -324,13 +342,14 @@
     return null;
   };
 
+  const ESCAPE = '\u001b';
   const LOG_LINES = [
     '> web-console@0.4.2 dev',
     '> vite --host 100.64.0.7 --port 5197',
     '',
-    '  VITE v8.4.1  ready in 149 ms',
+    `  ${ESCAPE}[32m${ESCAPE}[1mVITE${ESCAPE}[22m v8.4.1${ESCAPE}[39m  ${ESCAPE}[2mready in ${ESCAPE}[0m${ESCAPE}[1m149${ESCAPE}[22m${ESCAPE}[2m${ESCAPE}[0m ms${ESCAPE}[22m`,
     '',
-    '  ➜  Network: http://100.64.0.7:5197/',
+    `  ${ESCAPE}[32m➜${ESCAPE}[39m  ${ESCAPE}[1mNetwork${ESCAPE}[22m: ${ESCAPE}[36mhttp://100.64.0.7:${ESCAPE}[1m5197${ESCAPE}[22m/${ESCAPE}[39m`,
     '  ➜  press h + enter to show help',
     '12:04:11 [vite] (client) hmr update /src/routes/reports/ReportTable.tsx',
     '12:04:38 [vite] (client) hmr update /src/routes/reports/ReportTable.tsx, /src/styles/table.css',
@@ -341,6 +360,32 @@
     '12:06:19 [vite] (client) hmr update /src/routes/reports/ReportTable.tsx',
   ];
   const LOG_LINES_AFTER_RESTART = ['> web-console@0.4.2 dev', '> vite --host 100.64.0.7 --port 5197', '', '  VITE v8.4.1  ready in 131 ms', '', '  ➜  Network: http://100.64.0.7:5197/'];
+
+  /** More lines than the box in a row holds, with the reason at the end. */
+  const FAILED_LOG_LINES = [
+    '',
+    '> storefront@1.8.0 worker:dev',
+    '> vite-node --watch src/worker/index.ts',
+    '',
+    `${ESCAPE}[2K${ESCAPE}[1G${ESCAPE}[33mwarn${ESCAPE}[39m  The CJS build of the Node API is deprecated.`,
+    `${ESCAPE}[31mfailed to load config from /Users/me/dev/storefront/vite.config.ts${ESCAPE}[39m`,
+    'node:internal/modules/package_json_reader:316',
+    '  throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);',
+    '        ^',
+    '',
+    `${ESCAPE}[31mError: Cannot find module 'vite'${ESCAPE}[39m`,
+    `${ESCAPE}[90m    at Module._resolveFilename (node:internal/modules/cjs/loader:1420:15)${ESCAPE}[39m`,
+    `${ESCAPE}[90m    at require (node:internal/modules/helpers:152:16)${ESCAPE}[39m`,
+    `    at Object.<anonymous> (${ESCAPE}]8;;file:///Users/me/dev/storefront/src/worker/index.ts${ESCAPE}\\src/worker/index.ts:3:16${ESCAPE}]8;;${ESCAPE}\\)`,
+    `${ESCAPE}[41m${ESCAPE}[30m ELIFECYCLE ${ESCAPE}[39m${ESCAPE}[49m ${ESCAPE}[31mCommand failed with exit code 1.${ESCAPE}[39m`,
+  ];
+
+  /** The current run's log: a Preset that ended shows why it did. */
+  const logLines = (hostId, name) => {
+    if (findPreset(findSnapshot(hostId), name)?.state.state !== 'exited') return LOG_LINES;
+    if (logCase === 'unreadable') throw { code: 'log_unreadable', detail: 'cannot read the Preset log: Permission denied (os error 13)' };
+    return logCase === 'empty' ? [] : FAILED_LOG_LINES;
+  };
 
   const callbacks = new Map();
   let nextCallbackId = 1;
@@ -362,11 +407,11 @@
     return { sampled_at_ms: current.sampled_at_ms, targets, freed_memory_bytes: sumMegabytes(targets) };
   };
 
-  const sendLog = (channel) => {
+  const sendLog = (channel, lines) => {
     const send = callbacks.get(channel.id);
     if (!send) return;
-    send({ index: 0, message: { kind: 'lines', data: { lines: LOG_LINES, is_new_run: false } } });
-    send({ index: 1, message: { kind: 'lines', data: { lines: LOG_LINES_AFTER_RESTART, is_new_run: true } } });
+    send({ index: 0, message: { kind: 'lines', data: { lines, is_new_run: false } } });
+    if (lines === LOG_LINES) send({ index: 1, message: { kind: 'lines', data: { lines: LOG_LINES_AFTER_RESTART, is_new_run: true } } });
   };
 
   const openWindow = (search) => {
@@ -379,10 +424,20 @@
   };
 
   const commands = {
-    hosts_view: () => structuredClone(hosts),
+    // Starts the clock of `&failing=` here, so the window has seen the Preset running however long it took to load.
+    hosts_view: () => {
+      for (const { id, view } of hosts) {
+        if (view.status === 'connected' && findPreset(view.snapshot, failingPreset)?.pid) endRunSoon(id, failingPreset);
+      }
+      return structuredClone(hosts);
+    },
     system_locale: () => locale,
     login_item_enabled: () => true,
-    follow_log: ({ onEvent }) => void setTimeout(() => sendLog(onEvent), 0),
+    follow_log: ({ hostId, name, onEvent }) => {
+      const lines = logLines(hostId, name);
+      setTimeout(() => sendLog(onEvent, lines), 0);
+    },
+    read_log_tail: ({ hostId, name, lines }) => logLines(hostId, name).slice(-lines),
     plan_sweep: planSweep,
     sweep: ({ targets }) => ({ stopped: targets.map(({ pid }) => ({ pid, outcome: 'terminated' })), failed: [] }),
     stop_server: stopServer,

@@ -41,6 +41,8 @@ export const followLog = (hostId: string, name: string, lines: number, onEvent: 
   channel.onmessage = onEvent;
   return invoke<void>('follow_log', { hostId, name, lines, onEvent: channel });
 };
+/** The log's last `lines` lines, read once. Rejects with a `RequestFailure`. */
+export const readLogTail = (hostId: string, name: string, lines: number) => invoke<string[]>('read_log_tail', { hostId, name, lines });
 export const unfollowLog = () => invoke<void>('unfollow_log');
 export const openTableWindow = () => invoke<void>('open_table_window');
 export const openSettingsWindow = () => invoke<void>('open_settings_window');

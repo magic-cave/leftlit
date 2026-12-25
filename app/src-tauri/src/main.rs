@@ -46,6 +46,7 @@ fn main() {
             commands::delete_preset,
             commands::follow_log,
             commands::unfollow_log,
+            commands::read_log_tail,
             commands::plan_sweep,
             commands::sweep,
             commands::open_table_window,

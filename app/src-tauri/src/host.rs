@@ -240,6 +240,18 @@ impl Host {
         }
     }
 
+    /// The log's last lines, without following it.
+    pub async fn read_log_tail(
+        &self,
+        name: String,
+        lines: u32,
+    ) -> Result<Vec<String>, RequestFailure> {
+        let (stream, tail) = self.open_log(name, lines).await?;
+        // Closing the connection ends the Agent's side of the stream.
+        drop(stream);
+        Ok(tail.lines)
+    }
+
     fn check_registration(&self) -> Result<(), RequestFailure> {
         match &self.setup {
             AgentSetup::LaunchAgent {
@@ -592,12 +604,102 @@ pub async fn poll_forever(host: Arc<Host>, viewing: Arc<Viewing>, on_change: OnC
 
 #[cfg(test)]
 mod tests {
+    use leftlit_core::preset::PresetDefinition;
+    use leftlit_core::protocol::{PresetPutRequest, PresetStartRequest, PresetState};
+    use tokio::net::{UnixListener, UnixStream};
     use tokio::sync::mpsc;
 
     use super::*;
+    use crate::transport::LocalSocket;
     use crate::transport::tests::{TestAgent, silent_bridge};
 
     const FAST_INTERVAL: Duration = Duration::from_millis(100);
+    const AGENT_TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// Runs a Preset that prints three lines and fails, and returns once the Agent reports it.
+    async fn run_failing_preset(agent: &TestAgent, name: &str) {
+        let socket = agent.socket();
+        let mut session = LocalSocket { socket }.open().await.expect("open a session");
+        session
+            .request(Request::PresetPut(PresetPutRequest {
+                original_name: None,
+                definition: PresetDefinition {
+                    name: name.into(),
+                    command: "echo first; echo second; echo third; exit 1".into(),
+                    cwd: agent.config.path().display().to_string(),
+                    ports: Vec::new(),
+                    env: Default::default(),
+                },
+            }))
+            .await
+            .expect("save the Preset");
+        session
+            .request(Request::PresetStart(PresetStartRequest {
+                name: name.into(),
+                is_port_conflict_accepted: false,
+            }))
+            .await
+            .expect("start the Preset");
+        let has_failed = async {
+            loop {
+                let snapshot = session.snapshot().await.expect("snapshot");
+                if snapshot.presets[0].state == (PresetState::Exited { code: Some(1) }) {
+                    return;
+                }
+                tokio::time::sleep(FAST_INTERVAL).await;
+            }
+        };
+        tokio::time::timeout(AGENT_TIMEOUT, has_failed)
+            .await
+            .expect("the Preset exits with code 1");
+    }
+
+    #[tokio::test]
+    async fn reading_a_log_tail_closes_its_connection_after_the_first_answer() {
+        let agent = TestAgent::start();
+        run_failing_preset(&agent, "fails").await;
+        // Stands between the app and the Agent: its copy ends only once the app hangs up,
+        // because the Agent keeps a log connection open for as long as the app does.
+        let folder = tempfile::tempdir().unwrap();
+        let socket = folder.path().join("between.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let agent_socket = agent.socket();
+        let connection = tokio::spawn(async move {
+            let (mut app_side, _) = listener.accept().await.unwrap();
+            let mut agent_side = UnixStream::connect(agent_socket).await.unwrap();
+            tokio::io::copy_bidirectional(&mut app_side, &mut agent_side).await
+        });
+        let host = Host::new(
+            LOCAL_HOST_ID.into(),
+            None,
+            Box::new(LocalSocket { socket }),
+            AgentSetup::Manual,
+        );
+
+        let tail = host.read_log_tail("fails".into(), 2).await.unwrap();
+
+        assert_eq!(tail, ["second", "third"]);
+        // How the copy ended does not matter: macOS may report an error for a peer that is gone.
+        let _ = tokio::time::timeout(AGENT_TIMEOUT, connection)
+            .await
+            .expect("the connection closes after the first answer")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn reading_the_log_of_an_unknown_preset_passes_on_the_refusal() {
+        let agent = TestAgent::start();
+        let host = Host::new(
+            "remote".into(),
+            None,
+            Box::new(agent.bridge()),
+            AgentSetup::Manual,
+        );
+
+        let failure = host.read_log_tail("missing".into(), 2).await.unwrap_err();
+
+        assert_eq!(failure.code, Some(ProtocolErrorCode::PresetNotFound));
+    }
 
     #[tokio::test]
     async fn a_silent_host_does_not_hold_up_the_others() {

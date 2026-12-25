@@ -5,10 +5,12 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { RotateCw, ScrollText } from 'lucide-react';
 import { useState } from 'react';
 import { openLogWindow, restartPreset, savePreset, startPreset, stopPreset, stopServer } from './agent';
+import { FailureLogView, useFailureLog } from './FailureLogView';
 import { formatBytes, formatUptime, shortenPath, uptimeSeconds } from './format';
-import { useScopedHost } from './hostScope';
+import { hostName, useScopedHost } from './hostScope';
 import { useLocale, useTranslate } from './i18n';
 import { AllPorts, Line, LineDetail, Ports, SmallButton } from './PopoverLine';
+import { failureReport } from './presetFailure.ts';
 import {
   blockerTitle,
   expectActualPorts,
@@ -20,6 +22,7 @@ import {
   type PortBlocker,
   type PortShift,
 } from './presetPorts.ts';
+import { usePresetRow } from './presetRowScope';
 import { loopbackOnlyPorts } from './portTunnels.ts';
 import type { PortConflict } from './protocol/PortConflict';
 import type { PresetStartResult } from './protocol/PresetStartResult';
@@ -34,7 +37,7 @@ export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot:
   const locale = useLocale();
   const showToast = useToast();
   const host = useScopedHost();
-  const [isOpen, setIsOpen] = useState(false);
+  const row = usePresetRow(preset.definition.name);
   const [conflicts, setConflicts] = useState<PortConflict[]>([]);
   const [isFreeingPorts, setIsFreeingPorts] = useState(false);
   const { name, command, cwd, ports: expectedPorts } = preset.definition;
@@ -50,6 +53,9 @@ export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot:
   const fixableShift = canRestart && conflicts.length === 0 ? shift : null;
   const { blockers, unlisted } = groupByBlocker(fixableShift ? findPortHolders(fixableShift.expected, snapshot) : conflicts, snapshot);
   const canFreePorts = blockers.length > 0 && blockers.every(isBlockerStoppable);
+  // A refused start is newer than the failure, and its buttons start the Preset too.
+  const isFailureShown = row.isFailureShown && conflicts.length === 0;
+  const failureLog = useFailureLog({ name, isShown: isFailureShown && row.isOpen, startCount: row.startCount });
   const facts = [shortenPath(cwd, snapshot.home), preset.pid !== null && t('detailPid', { pid: preset.pid })].filter(Boolean).join(' · ');
 
   const showFailure = (context: string, error: unknown) => {
@@ -61,35 +67,47 @@ export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot:
   const applyStartResult = (result: PresetStartResult) => {
     const nextConflicts = result.is_started ? [] : result.port_conflicts;
     setConflicts(nextConflicts);
-    if (nextConflicts.length > 0) setIsOpen(true);
+    if (nextConflicts.length > 0) row.open();
+  };
+
+  const start = async (context: string, requestStart: () => Promise<PresetStartResult>) => {
+    let isStarted = false;
+    row.beginStart();
+    try {
+      const result = await requestStart();
+      isStarted = result.is_started;
+      applyStartResult(result);
+    } catch (error: unknown) {
+      showFailure(context, error);
+    } finally {
+      row.finishStart(isStarted);
+    }
   };
 
   const toggle = async (isOn: boolean) => {
+    if (isOn) return start('Starting', () => startPreset(host.id, name, false));
     try {
-      if (isOn) {
-        applyStartResult(await startPreset(host.id, name, false));
-      } else {
-        setConflicts([]);
-        await stopPreset(host.id, name);
-      }
+      setConflicts([]);
+      await stopPreset(host.id, name);
     } catch (error: unknown) {
-      showFailure(isOn ? 'Starting' : 'Stopping', error);
+      showFailure('Stopping', error);
     }
   };
 
-  const restart = async () => {
-    try {
-      applyStartResult(await restartPreset(host.id, name, false));
-    } catch (error: unknown) {
-      showFailure('Restarting', error);
-    }
-  };
+  const restart = () => start('Restarting', () => restartPreset(host.id, name, false));
 
-  const startAnyway = async () => {
+  const startAnyway = () => start('Starting', () => startPreset(host.id, name, true));
+
+  const copyFailureReport = async () => {
+    const exitCode = preset.state.state === 'exited' ? preset.state.code : null;
+    const report = failureReport(t, { definition: preset.definition, hostName: hostName(t, host), exitCode, log: failureLog });
     try {
-      applyStartResult(await startPreset(host.id, name, true));
+      // The clipboard API is missing outside a secure context (the review server on a LAN address), so its absence fails the same way.
+      await navigator.clipboard.writeText(report);
+      showToast({ body: t('presetReportCopied', { name }), uniqueID: `preset-${name}` });
     } catch (error: unknown) {
-      showFailure('Starting', error);
+      console.error(`Copying the failure of Preset ${name} failed:`, error);
+      showToast({ type: 'error', body: t('copyFailed'), uniqueID: `preset-${name}` });
     }
   };
 
@@ -145,8 +163,8 @@ export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot:
 
   return (
     <Line
-      isOpen={isOpen}
-      onToggle={() => setIsOpen((current) => !current)}
+      isOpen={row.isOpen}
+      onToggle={row.toggle}
       isQuiet={!isLive}
       title={
         <>
@@ -193,6 +211,7 @@ export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot:
           notes={
             <>
               {!preset.is_defined && <div className="ll-detail-note">{t('presetUndefined')}</div>}
+              {isFailureShown && <FailureLogView name={name} log={failureLog} />}
               {conflicts.length > 0 && (
                 <div role="alert">
                   <PortBlockerNotes blockers={blockers} unlisted={unlisted} snapshot={snapshot} />
@@ -207,6 +226,10 @@ export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot:
           }
           actions={
             <>
+              {isFailureShown && preset.is_defined && <SmallButton label={t('presetStartAgain')} onClick={() => void toggle(true)} />}
+              {isFailureShown && (
+                <SmallButton label={t('presetCopyReport')} onClick={() => void copyFailureReport()} isDisabled={failureLog.kind === 'loading'} />
+              )}
               {canFreePorts && <SmallButton label={freePortsLabel()} onClick={() => void freePortsAndStart()} isDisabled={isFreeingPorts} />}
               {conflicts.length > 0 && <SmallButton label={t('presetStartAnyway')} onClick={() => void startAnyway()} isDisabled={isFreeingPorts} />}
               {fixableShift && blockers.length === 0 && restartButton}
