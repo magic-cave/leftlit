@@ -55,6 +55,12 @@ export const serverTitle = (server: Server): string => {
   return folder && folder !== '/' ? folder : server.name;
 };
 
+/** The title for a narrow row: only the last folder, so the branch beside it stays readable. */
+export const serverShortTitle = (server: Server): string => {
+  if (!server.project?.path) return serverTitle(server);
+  return `${server.project.repository} / ${folderName(server.project.path)}`;
+};
+
 /** The branch to show beside the title: only where it tells checkouts of one repository apart. */
 export const serverBranch = (server: Server): string | null => {
   const { project } = server;

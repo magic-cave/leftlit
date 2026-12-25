@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { serverBranch, serverLabel, serverTitle } from './format.ts';
+import { serverBranch, serverLabel, serverShortTitle, serverTitle } from './format.ts';
 
 const project = (values) => ({ repository: 'leftlit', path: null, branch: 'main', is_default_branch: true, is_worktree: false, ...values });
 
@@ -20,6 +20,17 @@ describe('format', () => {
       assert.equal(serverTitle(server()), 'app');
       assert.equal(serverTitle(server({ cwd: '/' })), 'node');
       assert.equal(serverTitle(server({ cwd: null })), 'node');
+    });
+  });
+
+  describe('serverShortTitle', () => {
+    it('keeps the repository and only the last folder inside it', () => {
+      assert.equal(serverShortTitle(server({ project: project({ path: 'apps/web' }) })), 'leftlit / web');
+    });
+
+    it('matches the full title at a repository root and outside a repository', () => {
+      assert.equal(serverShortTitle(server({ project: project() })), 'leftlit');
+      assert.equal(serverShortTitle(server()), 'app');
     });
   });
 
