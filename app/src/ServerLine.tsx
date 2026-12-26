@@ -3,6 +3,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { useToast } from '@astryxdesign/core/Toast';
 import { useState } from 'react';
 import { openPresetForm, stopServer } from './agent';
+import { connectionText } from './connections.ts';
 import { formatBytes, formatUptime, serverLabel, shortenPath, uptimeSeconds } from './format';
 import { useScopedHost } from './hostScope';
 import { useLocale, useTranslate } from './i18n';
@@ -33,6 +34,7 @@ export const ServerLine = ({ server, snapshot, groupMember }: { server: Server; 
     t('detailPid', { pid: server.pid }),
     t('detailCpu', { cpu: server.cpu_percent.toFixed(1) }),
     uptime,
+    connectionText(t, locale, server, snapshot.sampled_at_ms),
   ]
     .filter(Boolean)
     .join(' · ');

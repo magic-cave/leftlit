@@ -1,8 +1,9 @@
 //! Turns a raw Host sample into the servers, Duplicate groups and memory summary the app shows.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::net::SocketAddr;
 
-use crate::observation::{HostSample, PresetRun, PresetSample, ProcessSample};
+use crate::observation::{HostSample, PresetRun, PresetSample, ProcessSample, TcpConnection};
 use crate::protocol::{
     DuplicateGroup, MemorySummary, PresetState, PresetView, Server, ServerRole, Snapshot,
 };
@@ -169,6 +170,36 @@ impl<'a> ProcessTree<'a> {
         None
     }
 
+    /// The server that took a connection on `port`: the process holding it, or else its nearest
+    /// ancestor, since a server may hand a connection to a worker that does not listen. Workers
+    /// that share one listening socket are siblings, and the library names only one of them as
+    /// its listener on Linux; the others' connections go to that one while no other server
+    /// listens on the port.
+    fn connected_server(
+        &self,
+        pid: u32,
+        port: u16,
+        ports_by_root: &BTreeMap<u32, BTreeMap<u16, bool>>,
+    ) -> Option<u32> {
+        let mut current = Some(pid);
+        let mut visited = HashSet::new();
+        while let Some(pid) = current.filter(|pid| visited.insert(*pid)) {
+            if ports_by_root
+                .get(&pid)
+                .is_some_and(|ports| ports.contains_key(&port))
+            {
+                return Some(pid);
+            }
+            current = self.by_pid.get(&pid).and_then(|process| process.parent_pid);
+        }
+        let mut servers_on_port = ports_by_root
+            .iter()
+            .filter(|(_, ports)| ports.contains_key(&port))
+            .map(|(root, _)| *root);
+        let only_server = servers_on_port.next()?;
+        servers_on_port.next().is_none().then_some(only_server)
+    }
+
     /// Memory of the process and its descendants, stopping at descendants that are servers of
     /// their own so no memory is counted twice.
     fn subtree_memory(&self, root: u32, other_servers: &BTreeSet<u32>) -> u64 {
@@ -217,11 +248,13 @@ fn collect_servers(
         *is_loopback_only &= socket.is_loopback;
     }
     let roots: BTreeSet<u32> = ports_by_root.keys().copied().collect();
+    let connection_counts = count_connections(&sample.connections, tree, &ports_by_root);
     ports_by_root
         .into_iter()
         .filter_map(|(pid, ports)| {
             let process = tree.by_pid.get(&pid)?;
             let preset = tree.owning_preset(pid, live_leaders);
+            let connection_count = connection_counts.get(&pid).copied().unwrap_or(0);
             let role = if preset.is_some() {
                 ServerRole::Preset
             } else if !is_coding_agent(process)
@@ -251,8 +284,37 @@ fn collect_servers(
                 is_stoppable: role == ServerRole::Leftover
                     && stop_refusal(pid, process.uid, sample.current_uid, &sample.agent_lineage)
                         .is_none(),
+                connection_count,
+                // One sample knows no earlier ones; `ConnectionHistory` adds what they saw.
+                last_connected_at_ms: (connection_count > 0).then_some(sample.sampled_at_ms),
+                watched_since_ms: sample.sampled_at_ms,
             })
         })
+        .collect()
+}
+
+/// Server PID → connections open to its ports. The client end of a connection made on the same
+/// Host has a port of its own, which its process does not listen on, so it is not counted.
+fn count_connections(
+    connections: &[TcpConnection],
+    tree: &ProcessTree,
+    ports_by_root: &BTreeMap<u32, BTreeMap<u16, bool>>,
+) -> HashMap<u32, u32> {
+    // Processes that share a socket, as after a fork, each report the same connection.
+    let mut ends_by_server: HashMap<u32, HashSet<(SocketAddr, Option<SocketAddr>)>> =
+        HashMap::new();
+    for connection in connections {
+        let port = connection.local.port();
+        if let Some(server) = tree.connected_server(connection.pid, port, ports_by_root) {
+            ends_by_server
+                .entry(server)
+                .or_default()
+                .insert((connection.local, connection.peer));
+        }
+    }
+    ends_by_server
+        .into_iter()
+        .map(|(server, ends)| (server, u32::try_from(ends.len()).unwrap_or(u32::MAX)))
         .collect()
 }
 
@@ -429,6 +491,7 @@ mod tests {
             current_uid: ME,
             agent_lineage: vec![AGENT, 1],
             sockets,
+            connections: Vec::new(),
             processes,
             presets: Vec::new(),
             preset_config_error: None,
@@ -941,6 +1004,126 @@ mod tests {
             let snapshot = build_snapshot(&sample(vec![first, second], vec![listen(10, 5173)]));
 
             assert_eq!(snapshot.servers.len(), 1);
+        }
+    }
+
+    mod connections {
+        use super::*;
+
+        fn connect(pid: u32, local: &str, peer: &str) -> TcpConnection {
+            TcpConnection {
+                pid,
+                local: local.parse().unwrap(),
+                peer: Some(peer.parse().unwrap()),
+            }
+        }
+
+        fn counts(
+            processes: Vec<ProcessSample>,
+            sockets: Vec<ListenerSocket>,
+            connections: Vec<TcpConnection>,
+        ) -> Vec<(u32, u32)> {
+            let mut host = sample(processes, sockets);
+            host.connections = connections;
+            build_snapshot(&host)
+                .servers
+                .iter()
+                .map(|server| (server.pid, server.connection_count))
+                .collect()
+        }
+
+        #[test]
+        fn counts_each_client_of_every_port_and_marks_them_as_just_seen() {
+            let mut host = sample(
+                vec![process(10, 1, PROJECT), process(20, 1, PROJECT)],
+                vec![listen(10, 5173), listen(10, 24678), listen(20, 3000)],
+            );
+            host.connections = vec![
+                connect(10, "127.0.0.1:5173", "127.0.0.1:60001"),
+                connect(10, "127.0.0.1:5173", "127.0.0.1:60002"),
+                connect(10, "[::1]:24678", "[::1]:60001"),
+            ];
+
+            let snapshot = build_snapshot(&host);
+
+            assert_eq!(server(&snapshot, 10).connection_count, 3);
+            assert_eq!(server(&snapshot, 10).last_connected_at_ms, Some(42));
+            assert_eq!(server(&snapshot, 20).connection_count, 0);
+            assert_eq!(server(&snapshot, 20).last_connected_at_ms, None);
+            assert_eq!(server(&snapshot, 20).watched_since_ms, 42);
+        }
+
+        #[test]
+        fn ignores_the_client_end_on_the_same_host() {
+            let counted = counts(
+                vec![process(10, 1, PROJECT), process(20, 1, PROJECT)],
+                vec![listen(10, 5173), listen(20, 3000)],
+                vec![
+                    connect(10, "127.0.0.1:5173", "127.0.0.1:60001"),
+                    connect(20, "127.0.0.1:60001", "127.0.0.1:5173"),
+                ],
+            );
+
+            assert_eq!(counted, vec![(10, 1), (20, 0)]);
+        }
+
+        #[test]
+        fn tells_servers_sharing_one_port_apart_by_process() {
+            let counted = counts(
+                vec![process(10, 1, PROJECT), process(20, 1, PROJECT)],
+                vec![listen(10, 5173), listen(20, 5173)],
+                vec![connect(20, "127.0.0.1:5173", "127.0.0.1:60001")],
+            );
+
+            assert_eq!(counted, vec![(10, 0), (20, 1)]);
+        }
+
+        #[test]
+        fn counts_what_a_worker_holds_for_the_server_that_started_it_once() {
+            let counted = counts(
+                vec![
+                    process(10, 1, PROJECT),
+                    process(11, 10, PROJECT),
+                    process(12, 11, PROJECT),
+                ],
+                vec![listen(10, 5173)],
+                vec![
+                    connect(12, "127.0.0.1:5173", "127.0.0.1:60001"),
+                    connect(11, "127.0.0.1:5173", "127.0.0.1:60001"),
+                ],
+            );
+
+            assert_eq!(counted, vec![(10, 1)]);
+        }
+
+        #[test]
+        fn counts_what_a_sibling_worker_holds_for_the_only_server_on_the_port() {
+            let processes = || {
+                vec![
+                    process(9, 1, PROJECT),
+                    process(10, 9, PROJECT),
+                    process(11, 9, PROJECT),
+                    process(20, 1, PROJECT),
+                ]
+            };
+            let held_by_sibling = || vec![connect(10, "127.0.0.1:8000", "127.0.0.1:60001")];
+
+            assert_eq!(
+                counts(
+                    processes(),
+                    vec![listen(11, 8000), listen(20, 3000)],
+                    held_by_sibling()
+                ),
+                vec![(11, 1), (20, 0)]
+            );
+            assert_eq!(
+                counts(
+                    processes(),
+                    vec![listen(11, 8000), listen(20, 8000)],
+                    held_by_sibling()
+                ),
+                vec![(11, 0), (20, 0)]
+            );
         }
     }
 

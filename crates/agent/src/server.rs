@@ -166,6 +166,7 @@ fn empty_snapshot(home: String) -> Snapshot {
         current_uid: 0,
         agent_lineage: Vec::new(),
         sockets: Vec::new(),
+        connections: Vec::new(),
         processes: Vec::new(),
         presets: Vec::new(),
         preset_config_error: None,

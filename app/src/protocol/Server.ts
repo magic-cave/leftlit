@@ -30,4 +30,19 @@ preset: string | null,
 /**
  * True only for a Leftover that `stop` accepts: not another user's, nor the Agent or its ancestors.
  */
-is_stoppable: boolean, };
+is_stoppable: boolean, 
+/**
+ * Connections open to its ports when the sample was taken; one that came and went between
+ * two samples is missed, so 0 never proves that nobody uses the server.
+ */
+connection_count: number, 
+/**
+ * When a sample last found a connection, by the Host's clock; `None` when none has since
+ * `watched_since_ms`.
+ */
+last_connected_at_ms: number | null, 
+/**
+ * When the Agent first saw the server, by the Host's clock. The Agent forgets it when it
+ * restarts, and knows nothing of the connections before it.
+ */
+watched_since_ms: number, };

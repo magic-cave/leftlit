@@ -16,6 +16,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { ArrowLeft } from 'lucide-react';
 import { useState } from 'react';
 import { backToPopover } from './agent';
+import { connectionCellText, connectionRank, connectionText } from './connections.ts';
 import { formatBytes, formatUptime, serverLabel, shortenPath, uptimeSeconds } from './format';
 import type { HostEntry } from './host/HostEntry';
 import { hostName, lastSeenText } from './hostScope';
@@ -45,7 +46,7 @@ const kindTones: Record<RowKind, DotTone> = { leftover: 'leftover', duplicate: '
 
 type RowFilter = { kind: Kind; query: string };
 
-type SortKey = 'memory' | 'port' | 'cpu' | 'uptime';
+type SortKey = 'memory' | 'port' | 'cpu' | 'uptime' | 'connections';
 type SortState = Array<{ sortKey: SortKey; direction: 'ascending' | 'descending' }>;
 
 interface Row extends Record<string, unknown> {
@@ -60,6 +61,8 @@ interface Row extends Record<string, unknown> {
   port: number;
   cpu: number;
   uptime: number;
+  connections: number;
+  sampledAtMs: number;
 }
 
 type ConnectedHost = { host: HostEntry; name: string; snapshot: Extract<HostEntry['view'], { status: 'connected' }>['snapshot'] };
@@ -86,6 +89,8 @@ const toRows = ({ host, name, snapshot }: ConnectedHost): Row[] => {
     port: server.ports[0] ?? 0,
     cpu: server.cpu_percent,
     uptime: uptimeSeconds(server, snapshot.sampled_at_ms),
+    connections: connectionRank(server, snapshot.sampled_at_ms),
+    sampledAtMs: snapshot.sampled_at_ms,
   }));
 };
 
@@ -320,6 +325,17 @@ const ServerTable = ({
       renderCell: (row) => <span className="ll-num ll-cell-quiet">{`${row.cpu.toFixed(1)}%`}</span>,
     },
     { key: 'uptime', header: t('columnUptime'), width: pixel(104), sortable: true, renderCell: (row) => <span className="ll-cell-quiet">{formatUptime(t, row.uptime)}</span> },
+    {
+      key: 'connections',
+      header: t('columnConnections'),
+      width: pixel(104),
+      sortable: true,
+      renderCell: (row) => (
+        <span className={row.server.connection_count > 0 ? 'll-num' : 'll-num ll-cell-quiet'} title={connectionText(t, locale, row.server, row.sampledAtMs)}>
+          {connectionCellText(t, locale, row.server, row.sampledAtMs)}
+        </span>
+      ),
+    },
     { key: 'pid', header: t('columnPid'), width: pixel(72), renderCell: (row) => <span className="ll-mono ll-cell-code ll-cell-quiet">{row.server.pid}</span> },
     {
       key: 'command',

@@ -5,6 +5,7 @@ import { useToast } from '@astryxdesign/core/Toast';
 import { RotateCw, ScrollText } from 'lucide-react';
 import { useState } from 'react';
 import { openLogWindow, restartPreset, savePreset, startPreset, stopPreset, stopServer } from './agent';
+import { connectionText, mergeConnections } from './connections.ts';
 import { FailureLogView, useFailureLog } from './FailureLogView';
 import { formatBytes, formatUptime, shortenPath, uptimeSeconds } from './format';
 import { hostName, useScopedHost } from './hostScope';
@@ -48,7 +49,9 @@ export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot:
   const shift = findPortShift(preset, snapshot);
   // A shifted row leads with the port that opened; the closed ones are already in its tag.
   const ports = [...new Set(shift ? [...shift.actual, ...preset.ports] : [...preset.ports, ...expectedPorts])];
-  const loopbackPorts = loopbackOnlyPorts(snapshot.servers.filter((server) => server.preset === name));
+  const servers = snapshot.servers.filter((server) => server.preset === name);
+  const loopbackPorts = loopbackOnlyPorts(servers);
+  const connections = mergeConnections(servers);
   // A refused start comes first: it is newer than the shift it may have come from.
   const fixableShift = canRestart && conflicts.length === 0 ? shift : null;
   const { blockers, unlisted } = groupByBlocker(fixableShift ? findPortHolders(fixableShift.expected, snapshot) : conflicts, snapshot);
@@ -56,7 +59,13 @@ export const PresetLine = ({ preset, snapshot }: { preset: PresetView; snapshot:
   // A refused start is newer than the failure, and its buttons start the Preset too.
   const isFailureShown = row.isFailureShown && conflicts.length === 0;
   const failureLog = useFailureLog({ name, isShown: isFailureShown && row.isOpen, startCount: row.startCount });
-  const facts = [shortenPath(cwd, snapshot.home), preset.pid !== null && t('detailPid', { pid: preset.pid })].filter(Boolean).join(' · ');
+  const facts = [
+    shortenPath(cwd, snapshot.home),
+    preset.pid !== null && t('detailPid', { pid: preset.pid }),
+    connections && connectionText(t, locale, connections, snapshot.sampled_at_ms),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   const showFailure = (context: string, error: unknown) => {
     const reason = describeFailure(t, `${context} Preset ${name}`, error);

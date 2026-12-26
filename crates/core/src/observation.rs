@@ -27,12 +27,29 @@ impl ListenerSocket {
     }
 }
 
+/// One established TCP connection, as the process at one of its ends sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TcpConnection {
+    pub pid: u32,
+    pub local: SocketAddr,
+    /// `None` when the Host only tells that the process has a connection on `local`, not to whom.
+    pub peer: Option<SocketAddr>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TcpSockets {
+    pub listeners: Vec<ListenerSocket>,
+    /// At least every connection on a port in `listeners`; others may be among them.
+    pub connections: Vec<TcpConnection>,
+}
+
 pub type ListenerSourceError = Box<dyn Error + Send + Sync>;
 
-/// Lists the Host's TCP listeners. Kept behind this seam because the listener library
-/// has a single maintainer; Linux also has a `/proc` implementation to fall back on.
+/// Lists the Host's TCP listeners and the connections to them. Kept behind this seam because the
+/// listener library has a single maintainer; Linux also has a `/proc` implementation to fall
+/// back on.
 pub trait ListenerSource: Send {
-    fn list_listeners(&self) -> Result<Vec<ListenerSocket>, ListenerSourceError>;
+    fn list_sockets(&self) -> Result<TcpSockets, ListenerSourceError>;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +85,7 @@ pub struct HostSample {
     /// The Agent's PID followed by its ancestors'; none of them may be stopped.
     pub agent_lineage: Vec<u32>,
     pub sockets: Vec<ListenerSocket>,
+    pub connections: Vec<TcpConnection>,
     /// Every process on the Host, so children can be found for memory totals.
     pub processes: Vec<ProcessSample>,
     pub presets: Vec<PresetSample>,

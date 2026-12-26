@@ -1,5 +1,6 @@
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Item } from '@astryxdesign/core/Item';
 import { List } from '@astryxdesign/core/List';
@@ -9,17 +10,17 @@ import { Text } from '@astryxdesign/core/Text';
 import { useRef, useState, type ReactNode } from 'react';
 import './shared.css';
 import { planSweep, sweep } from './agent';
+import { connectionText } from './connections.ts';
 import { formatBytes, formatUptime, serverBranch, serverLabel, serverTitle, uptimeSeconds } from './format';
 import { useLocale, useTranslate } from './i18n';
 import type { Server } from './protocol/Server';
-import type { SweepPlan } from './protocol/SweepPlan';
 import type { SweepResult } from './protocol/SweepResult';
 import type { SweepSelection } from './protocol/SweepSelection';
 import { describeFailure, reasonFor } from './requestFailure';
+import { chosenPlans, countConnectedTargets, initialChoice, targetKey, withChoice, type HostPlan } from './sweepChoice.ts';
 
 /** One Host's part of a Sweep: what to plan there, and the name its targets are listed under. */
 export type HostSweep = { hostId: string; hostName: string; selection: SweepSelection };
-type HostPlan = { hostId: string; hostName: string; plan: SweepPlan };
 type HostOutcome = HostPlan & { result: SweepResult };
 /** A Host whose part could not be planned or run; the other Hosts go on without it. */
 type HostFailure = { hostName: string; reason: string };
@@ -27,8 +28,7 @@ type HostFailure = { hostName: string; reason: string };
 type Phase =
   | { kind: 'closed' }
   | { kind: 'planning' }
-  | { kind: 'confirm'; plans: HostPlan[]; skipped: HostFailure[] }
-  | { kind: 'running'; plans: HostPlan[]; skipped: HostFailure[] }
+  | { kind: 'confirm' | 'running'; plans: HostPlan[]; checkedKeys: ReadonlySet<string>; skipped: HostFailure[] }
   | { kind: 'done'; outcomes: HostOutcome[]; hostFailures: HostFailure[] }
   | { kind: 'failed'; reason: string };
 
@@ -79,22 +79,29 @@ export const useSweep = ({ onSwept }: { onSwept?: () => void } = {}): { begin: (
       if (!isCurrent()) return;
       const [onlyFailure] = failures;
       if (plans.length === 0 && onlyFailure) setPhase({ kind: 'failed', reason: onlyFailure.reason });
-      else setPhase({ kind: 'confirm', plans: plans.filter(({ plan }) => plan.targets.length > 0), skipped: failures });
+      else {
+        const plansWithTargets = plans.filter(({ plan }) => plan.targets.length > 0);
+        setPhase({ kind: 'confirm', plans: plansWithTargets, checkedKeys: initialChoice(plansWithTargets), skipped: failures });
+      }
     });
   };
 
-  const confirm = (plans: HostPlan[], skipped: HostFailure[]) => {
+  const toggleTarget = (key: string, isChecked: boolean) =>
+    setPhase((current) => (current.kind === 'confirm' ? { ...current, checkedKeys: withChoice(current.checkedKeys, key, isChecked) } : current));
+
+  const confirm = (plans: HostPlan[], checkedKeys: ReadonlySet<string>, skipped: HostFailure[]) => {
     const request = ++latestRequest.current;
-    setPhase({ kind: 'running', plans, skipped });
+    const chosen = chosenPlans(plans, checkedKeys);
+    setPhase({ kind: 'running', plans, checkedKeys, skipped });
     void Promise.allSettled(
-      plans.map(async (hostPlan) => {
+      chosen.map(async (hostPlan) => {
         const targets = hostPlan.plan.targets.map((server) => ({ pid: server.pid, started_at: server.started_at }));
         return { ...hostPlan, result: await sweep(hostPlan.hostId, targets) };
       }),
     ).then((settled) => {
       const { values: outcomes, failures } = partition(
         settled,
-        plans.map((each) => each.hostName),
+        chosen.map((each) => each.hostName),
         (error) => describeFailure(t, 'Sweeping', error),
       );
       for (const { hostName, result } of outcomes) {
@@ -121,7 +128,7 @@ export const useSweep = ({ onSwept }: { onSwept?: () => void } = {}): { begin: (
       // The other phases are named by their DialogHeader.
       aria-label={phase.kind === 'planning' ? t('sweepPlanning') : undefined}
     >
-      <SweepSheet phase={phase} onConfirm={confirm} onClose={close} />
+      <SweepSheet phase={phase} onToggleTarget={toggleTarget} onConfirm={confirm} onClose={close} />
     </Dialog>
   );
   return { begin, dialog };
@@ -129,11 +136,13 @@ export const useSweep = ({ onSwept }: { onSwept?: () => void } = {}): { begin: (
 
 const SweepSheet = ({
   phase,
+  onToggleTarget,
   onConfirm,
   onClose,
 }: {
   phase: Phase;
-  onConfirm: (plans: HostPlan[], skipped: HostFailure[]) => void;
+  onToggleTarget: (key: string, isChecked: boolean) => void;
+  onConfirm: (plans: HostPlan[], checkedKeys: ReadonlySet<string>, skipped: HostFailure[]) => void;
   onClose: () => void;
 }) => {
   const t = useTranslate();
@@ -152,11 +161,10 @@ const SweepSheet = ({
       );
     case 'confirm':
     case 'running': {
-      const { plans, skipped } = phase;
+      const { plans, checkedKeys, skipped } = phase;
       const isRunning = phase.kind === 'running';
-      const count = totalTargets(plans);
       const skippedBanner = skipped.length > 0 && <HostFailureList title={t('sweepHostsSkipped')} failures={skipped} />;
-      if (count === 0) {
+      if (plans.length === 0) {
         return (
           <Stack gap={2}>
             <DialogHeader title={t('sweepNothing')} onOpenChange={onClose} />
@@ -165,28 +173,45 @@ const SweepSheet = ({
           </Stack>
         );
       }
+      const chosen = chosenPlans(plans, checkedKeys);
+      const count = totalTargets(chosen);
+      const connectedCount = countConnectedTargets(plans);
       return (
         <Stack gap={2}>
-          <DialogHeader title={t('sweepConfirmTitle', { count })} subtitle={t('sweepFreed', { memory: formatBytes(locale, totalFreed(plans)) })} />
+          <DialogHeader
+            title={count === 0 ? t('sweepChooseTitle') : t('sweepConfirmTitle', { count })}
+            subtitle={t('sweepFreed', { memory: formatBytes(locale, totalFreed(chosen)) })}
+          />
           {skippedBanner}
+          {connectedCount > 0 && <Text type="supporting">{t('sweepConnectedUnchecked', { count: connectedCount })}</Text>}
           <div className="ll-sweep-targets">
             {plans.map(({ hostId, hostName, plan }) => (
               <List key={hostId} header={plans.length > 1 ? hostName : undefined} density="compact" hasDividers>
-                {plan.targets.map((server) => (
-                  <Item
-                    key={server.pid}
-                    label={t('sweepTarget', { project: serverTitle(server), pid: server.pid })}
-                    labelLines={SWEEP_LABEL_LINES}
-                    description={<TargetDetail server={server} sampledAtMs={plan.sampled_at_ms} />}
-                    endContent={<Text type="supporting">{formatBytes(locale, server.memory_bytes)}</Text>}
-                  />
-                ))}
+                {plan.targets.map((server) => {
+                  const key = targetKey(hostId, server);
+                  return (
+                    <SweepTarget
+                      key={key}
+                      server={server}
+                      sampledAtMs={plan.sampled_at_ms}
+                      isChecked={checkedKeys.has(key)}
+                      isDisabled={isRunning}
+                      onToggle={(isChecked) => onToggleTarget(key, isChecked)}
+                    />
+                  );
+                })}
               </List>
             ))}
           </div>
           <Stack direction="horizontal" gap={1} hAlign="end">
             <Button variant="secondary" label={t('cancel')} isDisabled={isRunning} onClick={onClose} />
-            <Button variant="destructive" label={t('sweepConfirm', { count })} isLoading={isRunning} onClick={() => onConfirm(plans, skipped)} />
+            <Button
+              variant="destructive"
+              label={t('sweepConfirm', { count })}
+              isDisabled={count === 0}
+              isLoading={isRunning}
+              onClick={() => onConfirm(plans, checkedKeys, skipped)}
+            />
           </Stack>
         </Stack>
       );
@@ -229,13 +254,52 @@ const SweepSheet = ({
   }
 };
 
+const SweepTarget = ({
+  server,
+  sampledAtMs,
+  isChecked,
+  isDisabled,
+  onToggle,
+}: {
+  server: Server;
+  sampledAtMs: number;
+  isChecked: boolean;
+  isDisabled: boolean;
+  onToggle: (isChecked: boolean) => void;
+}) => {
+  const t = useTranslate();
+  const locale = useLocale();
+  const checkbox = useRef<HTMLInputElement>(null);
+  const label = t('sweepTarget', { project: serverTitle(server), pid: server.pid });
+  return (
+    <Item
+      label={label}
+      labelLines={SWEEP_LABEL_LINES}
+      interactiveRef={checkbox}
+      startContent={<CheckboxInput ref={checkbox} size="sm" label={label} isLabelHidden value={isChecked} isDisabled={isDisabled} onChange={onToggle} />}
+      description={<TargetDetail server={server} sampledAtMs={sampledAtMs} />}
+      endContent={<Text type="supporting">{formatBytes(locale, server.memory_bytes)}</Text>}
+    />
+  );
+};
+
 /** Tells apart targets of the same name: the members of one Duplicate group, or one folder in several worktrees. */
 const TargetDetail = ({ server, sampledAtMs }: { server: Server; sampledAtMs: number }) => {
   const t = useTranslate();
+  const locale = useLocale();
+  const isConnected = server.connection_count > 0;
   const ports = server.ports.map((port) => `:${port}`).join(' ');
-  const facts = [serverBranch(server), ports, formatUptime(t, uptimeSeconds(server, sampledAtMs))].filter(Boolean).join(' · ');
+  const facts = [
+    serverBranch(server),
+    ports,
+    formatUptime(t, uptimeSeconds(server, sampledAtMs)),
+    !isConnected && connectionText(t, locale, server, sampledAtMs),
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <>
+      {isConnected && <span className="ll-sweep-connected ll-num">{t('sweepConnected', { count: server.connection_count })}</span>}
       <span className="ll-sweep-facts ll-num">{facts}</span>
       <span className="ll-sweep-command ll-mono" title={server.command_line}>
         {server.command_line}

@@ -28,6 +28,24 @@ export const formatUptime = (t: Translate, seconds: number): string => {
   return t('uptimeUnderMinute');
 };
 
+/** The largest unit alone, such as `2 days`: enough to judge by, and short. */
+const largestUnit = (seconds: number): { value: number; unit: 'day' | 'hour' | 'minute' | 'second' } => {
+  if (seconds >= SECONDS_PER_DAY) return { value: Math.floor(seconds / SECONDS_PER_DAY), unit: 'day' };
+  if (seconds >= SECONDS_PER_HOUR) return { value: Math.floor(seconds / SECONDS_PER_HOUR), unit: 'hour' };
+  if (seconds >= SECONDS_PER_MINUTE) return { value: Math.floor(seconds / SECONDS_PER_MINUTE), unit: 'minute' };
+  return { value: Math.floor(seconds), unit: 'second' };
+};
+
+export const formatDuration = (locale: Locale, seconds: number): string => {
+  const { value, unit } = largestUnit(seconds);
+  return new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'short' }).format(value);
+};
+
+export const formatAgo = (locale: Locale, seconds: number): string => {
+  const { value, unit } = largestUnit(seconds);
+  return new Intl.RelativeTimeFormat(locale, { style: 'short' }).format(-value, unit);
+};
+
 /** How long the server has run when the snapshot was sampled. */
 export const uptimeSeconds = (server: Server, sampledAtMs: number): number =>
   Math.max(0, sampledAtMs / MILLISECONDS_PER_SECOND - server.started_at);

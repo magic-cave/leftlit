@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs::Permissions;
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -437,9 +437,8 @@ mod snapshot {
         let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
         println!("{}", listener.local_addr().unwrap().port());
         std::io::stdout().flush().unwrap();
-        loop {
-            thread::sleep(Duration::from_secs(60));
-        }
+        // Accepts like a real server, and holds every connection until its client closes it.
+        let _held: Vec<_> = listener.incoming().collect();
     }
 
     #[test]
@@ -484,6 +483,30 @@ mod snapshot {
     }
 
     #[test]
+    fn counts_connections_and_remembers_when_the_last_one_was_seen() {
+        let project = tempfile::tempdir().unwrap();
+        let helper = ChildListener::start_in(project.path());
+        let agent = RunningAgent::start();
+        let mut stream = UnixStream::connect(agent.socket()).unwrap();
+
+        let unused = wait_for_server(&mut stream, helper.pid());
+        let clients = [(); 2].map(|()| TcpStream::connect(("127.0.0.1", helper.port)).unwrap());
+        let connected = wait_for_matching_server(&mut stream, helper.pid(), |server| {
+            server.connection_count == 2
+        });
+        drop(clients);
+        let closed = wait_for_matching_server(&mut stream, helper.pid(), |server| {
+            server.connection_count == 0
+        });
+
+        assert_eq!(unused.connection_count, 0);
+        assert_eq!(unused.last_connected_at_ms, None);
+        assert!(connected.last_connected_at_ms > Some(unused.watched_since_ms));
+        assert!(closed.last_connected_at_ms >= connected.last_connected_at_ms);
+        assert_eq!(closed.watched_since_ms, unused.watched_since_ms);
+    }
+
+    #[test]
     fn names_the_repository_folder_and_branch_and_follows_a_branch_switch() {
         let folder = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(folder.path()).unwrap().join("shop");
@@ -525,14 +548,17 @@ fn request_stop(stream: &mut UnixStream, pid: u32, started_at: u64) -> Reply {
 }
 
 fn wait_for_server(stream: &mut UnixStream, pid: u32) -> Server {
-    let snapshot = wait_for_snapshot(stream, |snapshot| {
-        snapshot.servers.iter().any(|server| server.pid == pid)
-    });
-    snapshot
-        .servers
-        .into_iter()
-        .find(|server| server.pid == pid)
-        .unwrap()
+    wait_for_matching_server(stream, pid, |_| true)
+}
+
+fn wait_for_matching_server(
+    stream: &mut UnixStream,
+    pid: u32,
+    is_ready: impl Fn(&Server) -> bool,
+) -> Server {
+    let is_match = |server: &Server| server.pid == pid && is_ready(server);
+    let snapshot = wait_for_snapshot(stream, |snapshot| snapshot.servers.iter().any(is_match));
+    snapshot.servers.into_iter().find(is_match).unwrap()
 }
 
 fn assert_refused(reply: &Reply, expected: ProtocolErrorCode) {

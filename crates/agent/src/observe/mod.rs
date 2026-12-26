@@ -1,6 +1,7 @@
-//! Samples this Host: TCP listeners plus the process table, every few seconds.
+//! Samples this Host: TCP listeners, the connections to them and the process table, every few seconds.
 
 mod library;
+mod lsof;
 mod procfs;
 
 use std::collections::HashSet;
@@ -8,8 +9,9 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use leftlit_core::classify::build_snapshot;
+use leftlit_core::connection_history::ConnectionHistory;
 use leftlit_core::observation::{
-    HostSample, ListenerSocket, ListenerSource, ListenerSourceError, ProcessSample,
+    HostSample, ListenerSocket, ListenerSource, ListenerSourceError, ProcessSample, TcpSockets,
 };
 use leftlit_core::protocol::Snapshot;
 use sysinfo::{
@@ -40,9 +42,9 @@ struct FallbackListeners {
 }
 
 impl ListenerSource for FallbackListeners {
-    fn list_listeners(&self) -> Result<Vec<ListenerSocket>, ListenerSourceError> {
-        self.primary.list_listeners().or_else(|primary_error| {
-            self.fallback.list_listeners().map_err(|fallback_error| {
+    fn list_sockets(&self) -> Result<TcpSockets, ListenerSourceError> {
+        self.primary.list_sockets().or_else(|primary_error| {
+            self.fallback.list_sockets().map_err(|fallback_error| {
                 format!("listener library failed ({primary_error}); /proc fallback failed ({fallback_error})").into()
             })
         })
@@ -52,6 +54,7 @@ impl ListenerSource for FallbackListeners {
 pub struct Sampler {
     system: System,
     listeners: Box<dyn ListenerSource>,
+    connection_history: ConnectionHistory,
     presets: Arc<PresetSupervisor>,
     projects: BackgroundProjects,
     home: String,
@@ -77,6 +80,7 @@ impl Sampler {
         Ok(Self {
             system,
             listeners,
+            connection_history: ConnectionHistory::default(),
             presets,
             projects: BackgroundProjects::new(&home),
             home,
@@ -85,20 +89,26 @@ impl Sampler {
     }
 
     pub fn sample(&mut self) -> Result<Snapshot, ListenerSourceError> {
-        let sockets = self.listeners.list_listeners()?;
+        let TcpSockets {
+            listeners: sockets,
+            connections,
+        } = self.listeners.list_sockets()?;
         self.refresh_processes(&sockets);
         self.presets.reload_if_changed();
         let (presets, preset_config_error) = self.presets.samples();
-        Ok(build_snapshot(&HostSample {
+        let mut snapshot = build_snapshot(&HostSample {
             sampled_at_ms: now_ms(),
             home: self.home.clone(),
             current_uid: self.current_uid,
             agent_lineage: agent_lineage(&self.system),
             processes: self.process_samples(&sockets),
             sockets,
+            connections,
             presets,
             preset_config_error,
-        }))
+        });
+        self.connection_history.carry_over(&mut snapshot.servers);
+        Ok(snapshot)
     }
 
     /// Goal: keep a 2-second loop cheap — every process gets memory and CPU, only listeners

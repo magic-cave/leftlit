@@ -102,6 +102,7 @@ mod tests {
             current_uid: ME,
             agent_lineage: vec![AGENT, 1],
             sockets,
+            connections: Vec::new(),
             processes,
             presets: Vec::new(),
             preset_config_error: None,

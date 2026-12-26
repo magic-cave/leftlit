@@ -17,6 +17,8 @@
 // `&presets=none` leaves every Host without a Preset, and `&servers=none` without a server too. "Save as Preset"
 // and the button of a Host without Presets lead to the settings window with its form open. There, docs-site,
 // market/apps/web and n97's foresight have run commands in their folders; the other folders have none.
+// Connections: someone is connected to storefront, to the second newest docs-site and to n97's web-console; notes was
+// used 3 minutes ago; the newest docs-site was only just met; nobody has connected to the others for as long as they run.
 // `leftlitFixture.handOver(draft)` hands a draft to a settings window that is open already.
 (() => {
   const MEGABYTE = 1024 * 1024;
@@ -59,7 +61,7 @@
     return repository ? project({ repository, path }) : null;
   };
 
-  const server = ({ pid, ports, loopbackOnlyPorts = [], megabytes, cpu, ageSeconds, cwd, project = projectAt(cwd), commandLine, name, role = 'leftover', preset = null, isStoppable = true }) => ({
+  const server = ({ pid, ports, loopbackOnlyPorts = [], megabytes, cpu, ageSeconds, cwd, project = projectAt(cwd), commandLine, name, role = 'leftover', preset = null, isStoppable = true, connections = 0, idleSeconds = connections > 0 ? 0 : null }) => ({
     pid,
     ports,
     loopback_only_ports: loopbackOnlyPorts,
@@ -73,6 +75,9 @@
     role,
     preset,
     is_stoppable: role === 'leftover' && isStoppable,
+    connection_count: connections,
+    last_connected_at_ms: idleSeconds === null ? null : SAMPLED_AT_MS - idleSeconds * 1000,
+    watched_since_ms: SAMPLED_AT_MS - ageSeconds * 1000,
   });
 
   const preset = ({ name, command, cwd, ports, state, pid = null, megabytes = 0, isDefined = true, livePorts = pid === null ? [] : ports }) => ({
@@ -116,9 +121,9 @@
   const macSnapshot = snapshot({
     home: MAC_HOME,
     servers: [
-      server({ pid: 48211, ports: [5173], megabytes: 412, cpu: 1.8, ageSeconds: 42 * MINUTE, cwd: `${MAC_HOME}/dev/storefront`, commandLine: 'node node_modules/vite/bin/vite.js --port 5173', name: 'node', role: 'preset', preset: 'storefront' }),
+      server({ pid: 48211, ports: [5173], megabytes: 412, cpu: 1.8, ageSeconds: 42 * MINUTE, cwd: `${MAC_HOME}/dev/storefront`, commandLine: 'node node_modules/vite/bin/vite.js --port 5173', name: 'node', role: 'preset', preset: 'storefront', connections: 3 }),
       server({ pid: 51907, ports: [3000], megabytes: 618, cpu: 0.4, ageSeconds: 9 * MINUTE, cwd: `${MAC_HOME}/dev/docs-site`, commandLine: 'next-server (v15.1.0)', name: 'next-server' }),
-      server({ pid: 44102, ports: [3001], megabytes: 571, cpu: 0.0, ageSeconds: 3 * HOUR + 12 * MINUTE, cwd: `${MAC_HOME}/dev/docs-site`, commandLine: 'next-server (v15.1.0)', name: 'next-server' }),
+      server({ pid: 44102, ports: [3001], megabytes: 571, cpu: 0.0, ageSeconds: 3 * HOUR + 12 * MINUTE, cwd: `${MAC_HOME}/dev/docs-site`, commandLine: 'next-server (v15.1.0)', name: 'next-server', connections: 2 }),
       server({ pid: 30988, ports: [3002], megabytes: 544, cpu: 0.0, ageSeconds: 26 * HOUR, cwd: `${MAC_HOME}/dev/docs-site`, commandLine: 'next-server (v15.1.0)', name: 'next-server' }),
       // One folder, two different servers: no Duplicate group.
       server({ pid: 46010, ports: [5174], megabytes: 305, cpu: 0.9, ageSeconds: 51 * MINUTE, cwd: `${MAC_HOME}/dev/shop`, commandLine: 'node ./node_modules/.bin/vite', name: 'node' }),
@@ -128,7 +133,7 @@
       server({ pid: 43150, ports: [5175], megabytes: 274, cpu: 0.0, ageSeconds: 7 * HOUR + 5 * MINUTE, cwd: `${MAC_HOME}/dev/booking`, commandLine: `node ${MAC_HOME}/dev/booking/node_modules/.bin/vite --config ${MAC_HOME}/dev/booking/config/vite.development.config.ts --host 127.0.0.1 --port 5175`, name: 'node' }),
       server({ pid: 47201, ports: [4002], megabytes: 131, cpu: 0.1, ageSeconds: 13 * MINUTE, cwd: `${MAC_HOME}/dev/booking`, commandLine: 'node ./node_modules/.bin/tsx server/index.ts --port 4002', name: 'node' }),
       server({ pid: 43151, ports: [4001], megabytes: 126, cpu: 0.0, ageSeconds: 7 * HOUR + 4 * MINUTE, cwd: `${MAC_HOME}/dev/booking`, commandLine: 'node ./node_modules/.bin/tsx server/index.ts --port 4001', name: 'node' }),
-      server({ pid: 39120, ports: [8000], megabytes: 96, cpu: 0.0, ageSeconds: 5 * HOUR + 40 * MINUTE, cwd: `${MAC_HOME}/dev/notes`, project: null, commandLine: 'python3 -m http.server 8000', name: 'python3' }),
+      server({ pid: 39120, ports: [8000], megabytes: 96, cpu: 0.0, ageSeconds: 5 * HOUR + 40 * MINUTE, cwd: `${MAC_HOME}/dev/notes`, project: null, commandLine: 'python3 -m http.server 8000', name: 'python3', idleSeconds: 3 * MINUTE }),
       // One monorepo: two of its folders, and one of them again in two worktrees, the second with names too long for a row.
       server({ pid: 52110, ports: [5180], megabytes: 233, cpu: 0.6, ageSeconds: 33 * MINUTE, cwd: `${MAC_HOME}/dev/market/apps/web`, project: project({ repository: 'market', path: 'apps/web', branch: 'feat/search' }), commandLine: 'node ./node_modules/.bin/vite --port 5180', name: 'node' }),
       server({ pid: 52111, ports: [4100], megabytes: 117, cpu: 0.1, ageSeconds: 33 * MINUTE, cwd: `${MAC_HOME}/dev/market/apps/api`, project: project({ repository: 'market', path: 'apps/api', branch: 'feat/search' }), commandLine: 'node ./node_modules/.bin/tsx src/index.ts', name: 'node' }),
@@ -152,7 +157,7 @@
   const n97Snapshot = snapshot({
     home: N97_HOME,
     servers: [
-      server({ pid: 3478830, ports: [5197], megabytes: 616, cpu: 2.3, ageSeconds: 29 * MINUTE, cwd: `${N97_HOME}/dev/web-console`, commandLine: './node_modules/.bin/vite --host 100.64.0.7 --port 5197', name: 'node', role: 'preset', preset: 'web-console' }),
+      server({ pid: 3478830, ports: [5197], megabytes: 616, cpu: 2.3, ageSeconds: 29 * MINUTE, cwd: `${N97_HOME}/dev/web-console`, commandLine: './node_modules/.bin/vite --host 100.64.0.7 --port 5197', name: 'node', role: 'preset', preset: 'web-console', connections: 1 }),
       server({ pid: 3535537, ports: [34397], loopbackOnlyPorts: [34397], megabytes: 358, cpu: 0.0, ageSeconds: 16 * MINUTE, cwd: `${N97_HOME}/dev/foresight`, commandLine: `${N97_HOME}/.local/share/pnpm/node ./node_modules/.bin/astro dev --port 34397`, name: 'node' }),
       server({ pid: 3301245, ports: [8787, 9230], loopbackOnlyPorts: [9230], megabytes: 281, cpu: 0.6, ageSeconds: 2 * 24 * HOUR + 4 * HOUR, cwd: `${N97_HOME}/dev/edge-worker`, commandLine: 'workerd serve --experimental --socket-addr=entry=0.0.0.0:8787', name: 'workerd' }),
       server({ pid: 901, ports: [22], megabytes: 9, cpu: 0.0, ageSeconds: 19 * 24 * HOUR, cwd: '/', commandLine: 'sshd: /usr/sbin/sshd -D [listener]', name: 'sshd', role: 'hidden' }),

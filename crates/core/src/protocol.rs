@@ -202,6 +202,17 @@ pub struct Server {
     pub preset: Option<String>,
     /// True only for a Leftover that `stop` accepts: not another user's, nor the Agent or its ancestors.
     pub is_stoppable: bool,
+    /// Connections open to its ports when the sample was taken; one that came and went between
+    /// two samples is missed, so 0 never proves that nobody uses the server.
+    pub connection_count: u32,
+    /// When a sample last found a connection, by the Host's clock; `None` when none has since
+    /// `watched_since_ms`.
+    #[ts(type = "number | null")]
+    pub last_connected_at_ms: Option<u64>,
+    /// When the Agent first saw the server, by the Host's clock. The Agent forgets it when it
+    /// restarts, and knows nothing of the connections before it.
+    #[ts(type = "number")]
+    pub watched_since_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

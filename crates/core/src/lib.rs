@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod classify;
+pub mod connection_history;
 pub mod observation;
 pub mod package_script;
 pub mod paths;
